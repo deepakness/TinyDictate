@@ -1,0 +1,31 @@
+name: Checks
+
+# Quick checks only, under a minute. APKs are built by release.yml.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Generates the typed-route declarations that the type check relies on.
+      - run: npx expo customize tsconfig.json
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test

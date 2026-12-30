@@ -1,0 +1,35 @@
+name: Bug report
+description: Something doesn’t work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: TinyDictate version
+      description: At the bottom of Settings in the app
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Phone and Android version
+      placeholder: Pixel 8, Android 16
+    validations:
+      required: true
+  - type: input
+    id: context
+    attributes:
+      label: App and language you were dictating in
+      placeholder: WhatsApp, Hindi with Auto-detect
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: "Optional. `adb logcat -s TinyAsrEngine AudioCapture ModelManager` helps a lot. Remove anything private."

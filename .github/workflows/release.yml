@@ -1,0 +1,120 @@
+name: Release
+
+# Pushing a version tag such as v1.3.0 builds, signs and publishes the APK.
+# "Run workflow" on the Actions page does a trial build instead: it is signed with the public debug
+# key, attached to the run, and never published.
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write # to create the release
+    env:
+      PUBLISH: ${{ github.event_name == 'push' }}
+      # The release key's certificate. Updates only install when this never changes.
+      CERTIFICATE_SHA256: 71653f3120dcc6e1a6995f1059ef189d1bfff1e6d88d08ca2131ddbcd4044295
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Everything that can be wrong with a release is checked before the long build.
+      - name: Check the version and signing secrets
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          KEYSTORE_BASE64: ${{ secrets.TINYDICTATE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.TINYDICTATE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.TINYDICTATE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.TINYDICTATE_KEY_PASSWORD }}
+        run: |
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The repository secret TINYDICTATE_$name is missing. See CONTRIBUTING.md."
+              exit 1
+            fi
+          done
+
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | .tag_name' > "$RUNNER_TEMP/tags"
+          if grep -qxF "$TAG" "$RUNNER_TEMP/tags"; then
+            echo "::error::$TAG is already published. Raise the version and push a new tag."
+            exit 1
+          fi
+          previous="$(head -n 1 "$RUNNER_TEMP/tags")"
+          if [ -n "$previous" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/contents/app.json?ref=$previous" \
+              -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/previous.json"
+            node scripts/check-release.js "$TAG" "$RUNNER_TEMP/previous.json" > "$RUNNER_TEMP/notes.md"
+          else
+            node scripts/check-release.js "$TAG" > "$RUNNER_TEMP/notes.md"
+          fi
+
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+          if ! keytool -list -v -keystore "$RUNNER_TEMP/release.keystore" -storepass:env STORE_PASSWORD -alias "$KEY_ALIAS" \
+            | grep -i 'SHA256:' | tr -d ': ' | grep -qi "$CERTIFICATE_SHA256"; then
+            echo "::error::The signing secrets do not open the TinyDictate release key."
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - name: Install the NDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.1.12297006" "cmake;3.22.1" > /dev/null
+      - name: Build the speech engine
+        env:
+          # The runner image presets this to a different NDK version.
+          ANDROID_NDK_HOME: ''
+        run: npm run build:native -- arm64-v8a
+
+      - name: Build the APK
+        env:
+          TINYDICTATE_STORE_FILE: ${{ env.PUBLISH == 'true' && format('{0}/release.keystore', runner.temp) || '' }}
+          TINYDICTATE_STORE_PASSWORD: ${{ env.PUBLISH == 'true' && secrets.TINYDICTATE_STORE_PASSWORD || '' }}
+          TINYDICTATE_KEY_ALIAS: ${{ env.PUBLISH == 'true' && secrets.TINYDICTATE_KEY_ALIAS || '' }}
+          TINYDICTATE_KEY_PASSWORD: ${{ env.PUBLISH == 'true' && secrets.TINYDICTATE_KEY_PASSWORD || '' }}
+        run: |
+          npm run build:apk
+          mv dist/*.apk dist/TinyDictate.apk
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+      - name: Kotlin tests
+        run: npm run test:kotlin
+
+      - name: Check the signature
+        if: env.PUBLISH == 'true'
+        run: |
+          apksigner="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
+          "$apksigner" verify --print-certs dist/TinyDictate.apk | grep -i "SHA-256 digest: $CERTIFICATE_SHA256"
+      - name: Publish the release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          printf '\nSHA-256: `%s`\n' "$(sha256sum dist/TinyDictate.apk | cut -d ' ' -f 1)" >> "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" dist/TinyDictate.apk --verify-tag --title "TinyDictate ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md"
+
+      - name: Attach the trial build
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: TinyDictate-trial
+          path: dist/TinyDictate.apk
+          retention-days: 7
