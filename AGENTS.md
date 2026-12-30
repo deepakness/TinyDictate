@@ -55,8 +55,13 @@ Both commands print the docs root and the selected SDK’s API reference directo
 
 ## Devices
 
-Each worktree gets its own device: `dev` and `smoke` create or reuse a simulator or emulator bound to this worktree, and `navigate` and the `runtime:*` commands use that device. Agents in parallel worktrees do not share one.
-Run `npx @expo/agent-cli dev --ios` (or `--android`) before `navigate`, `runtime:reload` or `runtime:stop`, or they refuse with `NO_BOUND_DEVICE` and name the command. Never boot, shut down or delete a simulator named `agent-cli …` yourself, and never kill an emulator instance started with `-read-only`; it may be bound to another worktree.
+- Never download, install, create or start an Android emulator or system image. This also rules out any command that would start one by itself: check what a command will do first (`npx @expo/agent-cli dev --android --plan`).
+- Test on the maintainer's physical phone, a Pixel 7a, connected by USB debugging or wireless debugging.
+- Before testing, run `adb devices -l` and confirm that the Pixel 7a is listed as `device`. With several devices connected, pass its serial to every command: `adb -s <serial> …`.
+- For wireless debugging, ask for the address, port and pairing code shown under **Developer options → Wireless debugging**, then run `adb pair <ip>:<pairing port>` and `adb connect <ip>:<port>`.
+- If the phone is not connected or cannot be reached, for example from a cloud session, ask for it to be connected. Do not fall back to an emulator. Run the checks that need no device, and say clearly what was not tested on the phone.
+- This is a phone in daily use. Do not uninstall the app, clear its data, change system settings or touch other apps without asking first. Restore anything you change, such as the selected keyboard.
+- Test builds must be signed with the release key to install over the released app. If the signatures do not match, ask instead of uninstalling.
 
 ## Expo skills
 
