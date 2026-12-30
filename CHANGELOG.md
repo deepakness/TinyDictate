@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.2
+
+- The privacy policy is linked in Settings
+
 ## 1.3.1
 
 - The bottom row of the voice keyboard no longer touches Android's globe and hide keys

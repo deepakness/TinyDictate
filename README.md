@@ -22,7 +22,8 @@ TinyDictate with the globe key when you want to talk, and switch back when you'r
 recognized on your phone by [TinyASR](https://github.com/dkaraush/tinyasr), Telegram's small speech
 recognition engine.
 
-- **Private.** Audio is never uploaded or saved. No account, ads or analytics.
+- **Private.** Audio is never uploaded or saved. No account, ads or analytics. See the
+  [privacy policy](PRIVACY.md).
 - **Offline.** The internet is only used to download languages, about 35 MB each.
 - **Works in every app.** Text appears as you speak, with punctuation.
 - **Knows which language you're speaking.** Pick the ones you use and it detects the right one each

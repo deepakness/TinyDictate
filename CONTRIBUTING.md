@@ -87,6 +87,12 @@ before building if the versions, notes or signing key are not right.
 To check that the Android app still builds without releasing it, open **Actions → Release → Run
 workflow** and pick a branch. The APK is attached to that run and is not published.
 
+### Google Play
+
+`npm run build:play` builds a signed bundle for Google Play, `dist/TinyDictate-v<version>.aab`. It needs
+the signing variables described below. It leaves out **Check for updates**, because Play apps may not
+link to downloads elsewhere. Play never accepts the same `versionCode` twice.
+
 ### Signing key
 
 Every release has to be signed with the same key, or Android refuses to update the app. The

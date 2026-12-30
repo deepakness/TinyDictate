@@ -11,6 +11,9 @@ import { makeStyles, useTheme } from '@/theme';
 
 const REPOSITORY = 'https://github.com/deepakness/TinyDictate';
 
+/** Google Play updates the app itself and does not allow links to downloads outside Play. */
+const IS_PLAY_BUILD = process.env.EXPO_PUBLIC_STORE === 'play';
+
 const THEMES: { label: string; value: ThemeMode }[] = [
   { label: 'System', value: 'system' },
   { label: 'Light', value: 'light' },
@@ -112,11 +115,19 @@ export default function SettingsScreen() {
           onPress={() => getNativeModule().openVoiceInputSettings()}
         />
         <Row title="Set up again" trailing={<Chevron />} onPress={() => router.push('/onboarding')} />
+        {IS_PLAY_BUILD ? null : (
+          <Row
+            title="Check for updates"
+            detail={`Opens the download page. You have version ${Constants.expoConfig?.version}`}
+            trailing={<Chevron external />}
+            onPress={() => Linking.openURL(`${REPOSITORY}/releases/latest`)}
+          />
+        )}
         <Row
-          title="Check for updates"
-          detail={`Opens the download page. You have version ${Constants.expoConfig?.version}`}
+          title="Privacy policy"
+          detail="What you say stays on this phone"
           trailing={<Chevron external />}
-          onPress={() => Linking.openURL(`${REPOSITORY}/releases/latest`)}
+          onPress={() => Linking.openURL(`${REPOSITORY}/blob/main/PRIVACY.md`)}
         />
         <Row
           title="Source code"
