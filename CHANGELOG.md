@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1
+
+- The bottom row of the voice keyboard no longer touches Android's globe and hide keys
+- The glow around the microphone matches the shape of the button
+
 ## 1.3.0
 
 First public release.

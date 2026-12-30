@@ -19,6 +19,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import expo.modules.tinyasr.R
@@ -86,20 +87,19 @@ internal class VoiceKeyboardView(
   private val spaceLabel = text(14f, theme.textMuted)
   private val enterIcon: ImageView
 
+  /** System areas that this view, rather than its window, has to keep free. */
+  private var receivedInsets = Insets.NONE
+
   val isLanguagePanelOpen: Boolean
     get() = languagePanel.visibility == VISIBLE
 
   init {
     orientation = VERTICAL
     setBackgroundColor(theme.background)
-    val padH = dp(8)
-    val padV = dp(8)
-    setPadding(padH, padV, padH, padV)
-    ViewCompat.setOnApplyWindowInsetsListener(this) { v, insets ->
-      val bars = insets.getInsets(
-        WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout()
-      )
-      v.setPadding(padH + bars.left, padV, padH + bars.right, padV + bars.bottom)
+    setPadding(dp(PADDING), dp(PADDING), dp(PADDING), dp(PADDING))
+    ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+      receivedInsets = insets.getInsets(SYSTEM_AREAS)
+      avoidSystemKeys()
       insets
     }
 
@@ -146,6 +146,7 @@ internal class VoiceKeyboardView(
 
     // Middle: microphone, or language list, or setup notice
     waveform.centerRadius = dp(MIC_SIZE) / 2f
+    waveform.centerCorner = { micShape.cornerRadius }
     waveform.setColors(rest = theme.textMuted, live = theme.accent)
     micButton = ImageView(context).apply {
       scaleType = ImageView.ScaleType.FIT_CENTER
@@ -220,7 +221,24 @@ internal class VoiceKeyboardView(
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    avoidSystemKeys()
     ViewCompat.requestApplyInsets(this)
+  }
+
+  /**
+   * Keeps the keys clear of the system's own. From Android 15 the keyboard is drawn behind the
+   * navigation bar and receives its size here. Before that the window reserves the space itself and
+   * passes nothing on, so the full size has to come from the window.
+   */
+  private fun avoidSystemKeys() {
+    val window = ViewCompat.getRootWindowInsets(this)?.getInsets(SYSTEM_AREAS) ?: Insets.NONE
+    val padding = dp(PADDING)
+    setPadding(
+      padding + receivedInsets.left,
+      padding,
+      padding + receivedInsets.right,
+      bottomPadding(window.bottom, receivedInsets.bottom, padding, dp(SYSTEM_KEYS_HEIGHT))
+    )
   }
 
   fun showPhase(phase: Phase) {
@@ -419,9 +437,29 @@ internal class VoiceKeyboardView(
   private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
   private companion object {
+    const val PADDING = 8
     const val MIC_SIZE = 76
     const val KEY_RADIUS = 10
     const val KEY_GAP = 3
+
+    /** Height of the strip where Android draws its globe key and hide arrow. */
+    const val SYSTEM_KEYS_HEIGHT = 48
+    val SYSTEM_AREAS = WindowInsetsCompat.Type.navigationBars() or
+      WindowInsetsCompat.Type.captionBar() or
+      WindowInsetsCompat.Type.displayCutout()
     const val REPEAT_INTERVAL_MS = 55L
   }
+}
+
+/**
+ * With gesture navigation Android reports only the thin gesture bar, but draws a taller strip with
+ * its globe key and hide arrow. [systemKeys] is the height of that strip.
+ *
+ * @param window bottom system area of the whole window
+ * @param received the part of it that the window has not already reserved
+ */
+internal fun bottomPadding(window: Int, received: Int, padding: Int, systemKeys: Int): Int {
+  if (window <= 0 && received <= 0) return padding
+  val reservedByWindow = (window - received).coerceAtLeast(0)
+  return maxOf(window, received, systemKeys) + padding - reservedByWindow
 }

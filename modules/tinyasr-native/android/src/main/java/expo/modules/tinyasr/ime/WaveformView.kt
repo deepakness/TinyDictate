@@ -33,6 +33,9 @@ internal class WaveformView(context: Context) : View(context) {
   /** Radius around the center kept free for the microphone button. */
   var centerRadius = 0f
 
+  /** Current corner radius of the microphone button, so its glow always has the same shape. */
+  var centerCorner: () -> Float = { centerRadius }
+
   init {
     importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
   }
@@ -78,7 +81,10 @@ internal class WaveformView(context: Context) : View(context) {
     if (haloShown > 0.01f) {
       haloPaint.color = liveColor
       haloPaint.alpha = 38
-      canvas.drawCircle(cx, cy, centerRadius + haloShown * HALO * density, haloPaint)
+      val spread = haloShown * HALO * density
+      val half = centerRadius + spread
+      val corner = centerCorner() + spread
+      canvas.drawRoundRect(cx - half, cy - half, cx + half, cy + half, corner, corner, haloPaint)
     }
 
     val now = SystemClock.uptimeMillis()
