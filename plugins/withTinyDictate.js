@@ -10,6 +10,9 @@ const {
 
 const IME_SERVICE_NAME = 'expo.modules.tinyasr.ime.TinyDictateImeService';
 const RECOG_SERVICE_NAME = 'expo.modules.tinyasr.recognition.TinyDictateRecognitionService';
+const FILE_SERVICE_NAME = 'expo.modules.tinyasr.file.AudioTranscriptionService';
+const SHERPA_AAR_REL_PATH =
+  '../../modules/tinyasr-native/android/libs/sherpa-onnx-static-link-onnxruntime-2.0.4.aar';
 
 function withTinyDictateManifest(config) {
   return withAndroidManifest(config, (cfg) => {
@@ -23,6 +26,8 @@ function withTinyDictateManifest(config) {
       'android.permission.RECORD_AUDIO',
       'android.permission.INTERNET',
       'android.permission.VIBRATE',
+      'android.permission.FOREGROUND_SERVICE',
+      'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
     ]) {
       if (!existingPerms.has(perm)) {
         AndroidConfig.Permissions.addPermission(manifest, perm);
@@ -37,7 +42,7 @@ function withTinyDictateManifest(config) {
     // Remove any previous copies to keep prebuild idempotent
     mainApp.service = mainApp.service.filter((s) => {
       const name = s.$?.['android:name'];
-      return name !== IME_SERVICE_NAME && name !== RECOG_SERVICE_NAME;
+      return name !== IME_SERVICE_NAME && name !== RECOG_SERVICE_NAME && name !== FILE_SERVICE_NAME;
     });
 
     // 1. Voice Keyboard (InputMethodService)
@@ -85,6 +90,34 @@ function withTinyDictateManifest(config) {
         },
       ],
     });
+
+    // 3. Foreground service for long offline audio file transcriptions
+    mainApp.service.push({
+      $: {
+        'android:name': FILE_SERVICE_NAME,
+        'android:exported': 'false',
+        'android:foregroundServiceType': 'dataSync',
+      },
+    });
+
+    // 4. Share Sheet intent-filter on MainActivity so users can share WhatsApp/Telegram voice notes
+    const mainActivity = (mainApp.activity || []).find(
+      (a) => a.$?.['android:name'] === '.MainActivity'
+    );
+    if (mainActivity) {
+      mainActivity['intent-filter'] = (mainActivity['intent-filter'] || []).filter((f) => {
+        const actions = (f.action || []).map((a) => a.$?.['android:name']);
+        return !actions.includes('android.intent.action.SEND');
+      });
+      mainActivity['intent-filter'].push({
+        action: [{ $: { 'android:name': 'android.intent.action.SEND' } }],
+        category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
+        data: [
+          { $: { 'android:mimeType': 'audio/*' } },
+          { $: { 'android:mimeType': 'application/ogg' } },
+        ],
+      });
+    }
 
     return cfg;
   });
@@ -189,10 +222,28 @@ function withTinyDictateSigning(config) {
   });
 }
 
+function withTinyDictateSherpaAar(config) {
+  return withAppBuildGradle(config, (cfg) => {
+    let gradle = cfg.modResults.contents;
+    if (gradle.includes(SHERPA_AAR_REL_PATH)) return cfg;
+    const depPattern = /dependencies \{\n/;
+    if (!depPattern.test(gradle)) {
+      throw new Error('withTinyDictate: dependencies block not found in android/app/build.gradle');
+    }
+    gradle = gradle.replace(
+      depPattern,
+      `dependencies {\n    implementation files('${SHERPA_AAR_REL_PATH}')\n`
+    );
+    cfg.modResults.contents = gradle;
+    return cfg;
+  });
+}
+
 module.exports = function withTinyDictate(config) {
   config = withTinyDictateManifest(config);
   config = withTinyDictateResources(config);
   config = withTinyDictateGradleProps(config);
   config = withTinyDictateSigning(config);
+  config = withTinyDictateSherpaAar(config);
   return config;
 };

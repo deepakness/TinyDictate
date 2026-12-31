@@ -1,0 +1,51 @@
+import type { FileTranscriptSegment } from '@native';
+
+export function formatDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const total = Math.floor(seconds);
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${mins}:${pad(secs)}`;
+}
+
+export function formatEta(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return 'Estimating…';
+  if (seconds < 1) return '<1s left';
+  const total = Math.ceil(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  if (mins === 0) return `~${secs}s left`;
+  return secs > 0 ? `~${mins}m ${secs}s left` : `~${mins}m left`;
+}
+
+export function formatSrtTimestamp(seconds: number): string {
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const totalMs = Math.round(safe * 1000);
+  const hrs = Math.floor(totalMs / 3_600_000);
+  const mins = Math.floor((totalMs % 3_600_000) / 60_000);
+  const secs = Math.floor((totalMs % 60_000) / 1000);
+  const ms = totalMs % 1000;
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const pad3 = (n: number) => String(n).padStart(3, '0');
+  return `${pad2(hrs)}:${pad2(mins)}:${pad2(secs)},${pad3(ms)}`;
+}
+
+export function formatSegmentsAsSrt(segments: FileTranscriptSegment[]): string {
+  return segments
+    .filter((seg) => seg.text.trim().length > 0)
+    .map((seg, idx) => {
+      const start = formatSrtTimestamp(seg.start);
+      const end = formatSrtTimestamp(Math.max(seg.end, seg.start + 0.2));
+      return `${idx + 1}\n${start} --> ${end}\n${seg.text.trim()}`;
+    })
+    .join('\n\n');
+}
+
+export function formatSegmentsWithTimestamps(segments: FileTranscriptSegment[]): string {
+  return segments
+    .filter((seg) => seg.text.trim().length > 0)
+    .map((seg) => `[${formatDuration(seg.start)}] ${seg.text.trim()}`)
+    .join('\n');
+}

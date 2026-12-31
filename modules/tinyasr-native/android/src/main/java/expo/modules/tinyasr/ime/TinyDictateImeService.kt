@@ -23,6 +23,7 @@ import expo.modules.tinyasr.engine.DictationListener
 import expo.modules.tinyasr.engine.DictationSettings
 import expo.modules.tinyasr.engine.LanguageChoice
 import expo.modules.tinyasr.engine.ModelCatalogNative
+import expo.modules.tinyasr.engine.SherpaCatalogNative
 import expo.modules.tinyasr.engine.TinyAsrEngine
 import expo.modules.tinyasr.engine.TranscriptDelta
 
@@ -191,6 +192,35 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
     }
     options += LanguageOption(getString(R.string.td_lang_add), false) { openApp("languages") }
     view.openLanguages(options)
+  }
+
+  override fun onCycleLanguage() {
+    val languages = enabledLanguages()
+    if (languages.size <= 1) {
+      onLanguage()
+      return
+    }
+    val settings = DictationSettings.load(this)
+    val auto = isAuto(settings)
+    val hasAuto = engine.modelManager.hasLid()
+    if (auto) {
+      val first = languages.first()
+      selectLanguage(mapOf("activePackFile" to first.packFile, "activeLanguage" to first.code))
+      return
+    }
+    val idx = languages.indexOfFirst {
+      it.packFile == settings.activePackFile && it.code.equals(settings.activeLanguage, ignoreCase = true)
+    }
+    val nextIdx = idx + 1
+    if (nextIdx < languages.size) {
+      val next = languages[nextIdx]
+      selectLanguage(mapOf("activePackFile" to next.packFile, "activeLanguage" to next.code))
+    } else if (hasAuto) {
+      selectLanguage(mapOf("activeLanguage" to DictationSettings.LANG_AUTO))
+    } else {
+      val first = languages.first()
+      selectLanguage(mapOf("activePackFile" to first.packFile, "activeLanguage" to first.code))
+    }
   }
 
   override fun onKeyFeedback(view: View) {
@@ -363,8 +393,12 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
     val micGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
       PackageManager.PERMISSION_GRANTED
     val models = engine.modelManager
+    val settings = DictationSettings.load(this)
+    val hasSherpaReady = SherpaCatalogNative.find(settings.activeEngine)?.let {
+      models.hasSherpaModel(it.id)
+    } == true
     val notice = when {
-      !models.hasAnySpeechPack() || !models.hasVad() -> Notice(
+      (!models.hasAnySpeechPack() && !hasSherpaReady) || !models.hasVad() -> Notice(
         R.string.td_notice_model_title, R.string.td_notice_model_action
       ) { openApp("languages") }
       !micGranted -> Notice(

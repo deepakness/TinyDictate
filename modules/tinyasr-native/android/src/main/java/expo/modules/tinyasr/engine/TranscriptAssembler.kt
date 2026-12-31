@@ -44,6 +44,44 @@ class TranscriptAssembler {
     tailWords = emptyList()
   }
 
+  /**
+   * Preserves all previously committed sentences while dropping uncommitted partial words
+   * (used when mid-dictation auto-detect switches languages on a new sentence after a pause).
+   */
+  fun clearPendingPartials() {
+    openWords = emptyList()
+    tailWords = emptyList()
+  }
+
+  /** Appends an external committed utterance (e.g. from Sherpa-ONNX) with proper spacing. */
+  fun appendExternalText(rawText: String): TranscriptDelta {
+    val trimmed = rawText.trim()
+    if (trimmed.isEmpty()) {
+      return TranscriptDelta(
+        newlyCommittedText = "",
+        replacedAllCommittedText = null,
+        currentPartialText = "",
+        fullText = getFullText(),
+        endOfTurnDetected = false,
+        endOfTurnProbability = 0.0
+      )
+    }
+    val hadPrior = committedWords.isNotEmpty()
+    val prevEndsWithNewline = committedWords.lastOrNull()?.text?.endsWith("\n") == true
+    val prefix = if (hadPrior && !prevEndsWithNewline) " " else ""
+    committedWords.add(AsrWord(trimmed, 0.0, 0.0, join = false))
+    openWords = emptyList()
+    tailWords = emptyList()
+    return TranscriptDelta(
+      newlyCommittedText = prefix + trimmed,
+      replacedAllCommittedText = null,
+      currentPartialText = "",
+      fullText = getFullText(),
+      endOfTurnDetected = true,
+      endOfTurnProbability = 1.0
+    )
+  }
+
   fun hasAnyWords(): Boolean =
     committedWords.isNotEmpty() || openWords.isNotEmpty() || tailWords.isNotEmpty()
 

@@ -63,3 +63,5 @@ build() {
 
 if [ $# -eq 0 ]; then set -- arm64-v8a x86_64; fi
 for abi in "$@"; do build "${abi}"; done
+
+bash "${ROOT_DIR}/scripts/fetch-sherpa-onnx-aar.sh"

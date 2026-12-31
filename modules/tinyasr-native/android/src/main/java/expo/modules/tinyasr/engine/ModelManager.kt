@@ -31,16 +31,174 @@ data class InstalledModelInfo(
 class ModelManager(context: Context) {
   private val appContext = context.applicationContext
   private val modelsDir = File(appContext.filesDir, "tinyasr_models")
+  private val sherpaRootDir = File(appContext.filesDir, "sherpa_models")
   private val activeCancels = ConcurrentHashMap<String, AtomicBoolean>()
   private val preferredMirrorBase = AtomicReference<String?>(null)
 
   init {
     modelsDir.mkdirs()
+    sherpaRootDir.mkdirs()
   }
 
   fun getModelsDir(): File {
     if (!modelsDir.exists()) modelsDir.mkdirs()
     return modelsDir
+  }
+
+  fun getSherpaRootDir(): File {
+    if (!sherpaRootDir.exists()) sherpaRootDir.mkdirs()
+    return sherpaRootDir
+  }
+
+  fun getSherpaModelDir(modelId: String): File = File(getSherpaRootDir(), sanitizeFileName(modelId))
+
+  fun hasSherpaModel(modelId: String): Boolean {
+    val spec = SherpaCatalogNative.find(modelId) ?: return false
+    val dir = getSherpaModelDir(modelId)
+    if (!dir.isDirectory) return false
+    return spec.files.all { fileSpec ->
+      val f = File(dir, fileSpec.localName)
+      f.isFile && f.length() > 1_000L
+    }
+  }
+
+  fun listInstalledSherpaModels(): List<InstalledModelInfo> {
+    val installed = mutableListOf<InstalledModelInfo>()
+    for (spec in SherpaCatalogNative.MODELS) {
+      if (hasSherpaModel(spec.id)) {
+        val dir = getSherpaModelDir(spec.id)
+        val total = spec.files.sumOf { File(dir, it.localName).length() }
+        installed.add(InstalledModelInfo(spec.id, total, dir.absolutePath))
+      }
+    }
+    return installed
+  }
+
+  fun downloadSherpaModel(
+    modelId: String,
+    onProgress: (downloadedBytes: Long, totalBytes: Long, progress: Double) -> Unit
+  ): InstalledModelInfo {
+    val spec = SherpaCatalogNative.find(modelId)
+      ?: throw IllegalArgumentException("Unknown Sherpa-ONNX model: $modelId")
+    val key = "sherpa:$modelId"
+    val cancelFlag = AtomicBoolean(false)
+    activeCancels[key]?.set(true)
+    activeCancels[key] = cancelFlag
+
+    val dir = getSherpaModelDir(modelId)
+    if (!dir.exists()) dir.mkdirs()
+
+    val totalExpected = spec.totalBytes.coerceAtLeast(1L)
+    var completedBytes = 0L
+
+    try {
+      for (fileSpec in spec.files) {
+        if (cancelFlag.get()) {
+          throw DownloadCancelledException("Download cancelled for $modelId")
+        }
+        val target = File(dir, fileSpec.localName)
+        if (target.isFile && target.length() >= (fileSpec.bytes * 95L / 100L).coerceAtLeast(1_000L)) {
+          completedBytes += fileSpec.bytes
+          val pct = (completedBytes.toDouble() / totalExpected.toDouble()).coerceIn(0.0, 0.99)
+          onProgress(completedBytes, totalExpected, pct)
+          continue
+        }
+        val tmp = File(dir, "${fileSpec.localName}.tmp")
+        if (tmp.exists()) tmp.delete()
+
+        val url = spec.fileUrl(fileSpec.remoteName)
+        Log.i(TAG, "Downloading Sherpa file ${spec.id}/${fileSpec.localName} from $url")
+        downloadRawFile(
+          displayName = "${spec.id}/${fileSpec.localName}",
+          urlString = url,
+          expectedBytes = fileSpec.bytes,
+          tmpFile = tmp,
+          targetFile = target,
+          cancelFlag = cancelFlag
+        ) { fileRead, _ ->
+          val agg = (completedBytes + fileRead).coerceAtMost(totalExpected)
+          val pct = (agg.toDouble() / totalExpected.toDouble()).coerceIn(0.0, 0.99)
+          onProgress(agg, totalExpected, pct)
+        }
+        completedBytes += fileSpec.bytes
+      }
+
+      val finalSize = spec.files.sumOf { File(dir, it.localName).length() }
+      onProgress(totalExpected, totalExpected, 1.0)
+      return InstalledModelInfo(spec.id, finalSize, dir.absolutePath)
+    } catch (cancelled: DownloadCancelledException) {
+      throw cancelled
+    } catch (t: Throwable) {
+      throw IllegalStateException(userMessageFor(listOf(t)), t)
+    } finally {
+      activeCancels.remove(key, cancelFlag)
+    }
+  }
+
+  fun cancelSherpaDownload(modelId: String): Boolean {
+    val flag = activeCancels["sherpa:$modelId"] ?: return false
+    flag.set(true)
+    return true
+  }
+
+  fun deleteSherpaModel(modelId: String): Boolean {
+    cancelSherpaDownload(modelId)
+    val dir = getSherpaModelDir(modelId)
+    return if (dir.exists()) dir.deleteRecursively() else false
+  }
+
+  private fun downloadRawFile(
+    displayName: String,
+    urlString: String,
+    expectedBytes: Long,
+    tmpFile: File,
+    targetFile: File,
+    cancelFlag: AtomicBoolean,
+    onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+  ) {
+    val connection = openFollowingRedirects(urlString)
+    try {
+      val code = connection.responseCode
+      if (code !in 200..299) {
+        throw IllegalStateException("HTTP $code downloading $displayName")
+      }
+      val contentLength = connection.contentLengthLong.takeIf { it > 0L }
+        ?: expectedBytes.takeIf { it > 0L }
+        ?: -1L
+
+      val countingStream = CountingInputStream(
+        BufferedInputStream(connection.inputStream, 64 * 1024),
+        cancelFlag
+      ) { bytesRead ->
+        onProgress(bytesRead, contentLength)
+      }
+
+      countingStream.use { input ->
+        FileOutputStream(tmpFile).use { out ->
+          val buf = ByteArray(64 * 1024)
+          while (true) {
+            if (cancelFlag.get()) {
+              throw DownloadCancelledException("Download cancelled for $displayName")
+            }
+            val n = input.read(buf)
+            if (n < 0) break
+            out.write(buf, 0, n)
+          }
+          out.flush()
+          out.fd.sync()
+        }
+      }
+
+      if (tmpFile.length() < 1_000L) {
+        throw IllegalStateException("Downloaded file $displayName is unexpectedly small (${tmpFile.length()} bytes)")
+      }
+      if (targetFile.exists()) targetFile.delete()
+      if (!tmpFile.renameTo(targetFile)) {
+        throw IllegalStateException("Failed to finalize model file $displayName")
+      }
+    } finally {
+      connection.disconnect()
+    }
   }
 
   fun getModelFile(fileName: String): File = File(getModelsDir(), sanitizeFileName(fileName))

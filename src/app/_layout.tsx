@@ -55,6 +55,8 @@ function Navigator() {
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="onboarding" options={{ headerShown: false, animation: 'fade' }} />
         <Stack.Screen name="languages" options={{ title: 'Languages' }} />
+        <Stack.Screen name="models" options={{ title: 'Speech models' }} />
+        <Stack.Screen name="transcribe" options={{ title: 'Transcribe audio' }} />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
       </Stack>
     </>

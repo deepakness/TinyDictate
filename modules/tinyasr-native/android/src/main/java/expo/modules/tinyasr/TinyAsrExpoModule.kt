@@ -1,9 +1,11 @@
 package expo.modules.tinyasr
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
@@ -14,8 +16,13 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.tinyasr.engine.DictationListener
 import expo.modules.tinyasr.engine.DictationSettings
 import expo.modules.tinyasr.engine.ModelManager
+import expo.modules.tinyasr.engine.SherpaCatalogNative
 import expo.modules.tinyasr.engine.TinyAsrEngine
 import expo.modules.tinyasr.engine.TranscriptDelta
+import expo.modules.tinyasr.file.AudioFileDecoder
+import expo.modules.tinyasr.file.FileTranscriber
+import expo.modules.tinyasr.file.FileTranscriptionListener
+import expo.modules.tinyasr.file.FileTranscriptionUpdate
 import java.util.concurrent.Executors
 
 class TinyAsrExpoModule : Module() {
@@ -25,12 +32,21 @@ class TinyAsrExpoModule : Module() {
   @Volatile
   private var ownsDictation = false
 
+  @Volatile
+  private var pendingAudioPickPromise: Promise? = null
+
+  @Volatile
+  private var pendingSharedAudioUri: String? = null
+
   private val context: Context
     get() = appContext.reactContext
       ?: throw IllegalStateException("React context is not available")
 
   private val engine: TinyAsrEngine
     get() = TinyAsrEngine.getInstance(context)
+
+  private val fileTranscriber: FileTranscriber
+    get() = FileTranscriber.getInstance(context)
 
   override fun definition() = ModuleDefinition {
     Name("TinyAsrNative")
@@ -41,8 +57,58 @@ class TinyAsrExpoModule : Module() {
       "onDictationFinalized",
       "onDictationAudioLevel",
       "onDictationError",
-      "onModelDownloadProgress"
+      "onModelDownloadProgress",
+      "onSherpaDownloadProgress",
+      "onFileTranscriptionProgress",
+      "onSharedAudioReceived"
     )
+
+    OnNewIntent { intent ->
+      val sharedUri = extractSharedAudioUri(intent)
+      if (sharedUri != null) {
+        pendingSharedAudioUri = sharedUri.toString()
+        sendEvent("onSharedAudioReceived", mapOf("uri" to sharedUri.toString()))
+      }
+    }
+
+    OnActivityResult { _, payload ->
+      if (payload.requestCode != REQ_PICK_AUDIO) return@OnActivityResult
+      val promise = pendingAudioPickPromise ?: return@OnActivityResult
+      pendingAudioPickPromise = null
+
+      if (payload.resultCode != Activity.RESULT_OK) {
+        promise.resolve(null)
+        return@OnActivityResult
+      }
+      val uri = payload.data?.data
+      if (uri == null) {
+        promise.resolve(null)
+        return@OnActivityResult
+      }
+      try {
+        context.contentResolver.takePersistableUriPermission(
+          uri,
+          Intent.FLAG_GRANT_READ_URI_PERMISSION
+        )
+      } catch (_: Throwable) {
+      }
+      downloadExecutor.execute {
+        try {
+          val meta = AudioFileDecoder.inspect(context, uri)
+          promise.resolve(
+            mapOf(
+              "uri" to meta.uri,
+              "displayName" to meta.displayName,
+              "sizeBytes" to meta.sizeBytes,
+              "durationSeconds" to meta.durationSeconds,
+              "mimeType" to meta.mimeType
+            )
+          )
+        } catch (t: Throwable) {
+          promise.reject("ERR_INSPECT_AUDIO", t.message ?: "Could not read audio file", t)
+        }
+      }
+    }
 
     AsyncFunction("getEngineInfo") {
       val info = engine.getInfo()
@@ -50,6 +116,8 @@ class TinyAsrExpoModule : Module() {
         "nativeLoaded" to info.nativeLoaded,
         "version" to info.version,
         "bigCores" to info.bigCores,
+        "deviceRamGb" to info.deviceRamGb,
+        "activeEngine" to info.activeEngine,
         "loadedPackFile" to info.loadedPackFile,
         "loadedLanguages" to info.loadedLanguages,
         "chunkMs" to info.chunkMs,
@@ -85,6 +153,9 @@ class TinyAsrExpoModule : Module() {
 
       val extracted = engine.modelManager.ensureBundledAssetsExtracted()
       val settings = DictationSettings.load(ctx)
+      val hasActiveSherpa = SherpaCatalogNative.find(settings.activeEngine)?.let {
+        engine.modelManager.hasSherpaModel(it.id)
+      } == true
 
       mapOf(
         "micGranted" to micGranted,
@@ -95,14 +166,17 @@ class TinyAsrExpoModule : Module() {
         "hasPara" to engine.modelManager.hasPara(),
         "hasLid" to engine.modelManager.hasLid(),
         "hasActivePack" to (
-          if (settings.activeLanguage.equals(DictationSettings.LANG_AUTO, ignoreCase = true)) {
-            engine.modelManager.hasAnySpeechPack()
-          } else {
-            engine.modelManager.hasModel(settings.activePackFile)
-          }
+          hasActiveSherpa || (
+            if (settings.activeLanguage.equals(DictationSettings.LANG_AUTO, ignoreCase = true)) {
+              engine.modelManager.hasAnySpeechPack()
+            } else {
+              engine.modelManager.hasModel(settings.activePackFile)
+            }
+          )
         ),
         "activePackFile" to settings.activePackFile,
         "activeLanguage" to settings.activeLanguage,
+        "activeEngine" to settings.activeEngine,
         "extractedAssets" to extracted
       )
     }
@@ -136,7 +210,7 @@ class TinyAsrExpoModule : Module() {
       context.startActivity(
         Intent(
           Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-          android.net.Uri.fromParts("package", context.packageName, null)
+          Uri.fromParts("package", context.packageName, null)
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       )
       true
@@ -166,6 +240,16 @@ class TinyAsrExpoModule : Module() {
     AsyncFunction("getInstalledModels") {
       engine.modelManager.ensureBundledAssetsExtracted()
       engine.modelManager.listInstalledModels().map {
+        mapOf(
+          "fileName" to it.fileName,
+          "sizeBytes" to it.sizeBytes,
+          "path" to it.path
+        )
+      }
+    }
+
+    AsyncFunction("getInstalledSherpaModels") {
+      engine.modelManager.listInstalledSherpaModels().map {
         mapOf(
           "fileName" to it.fileName,
           "sizeBytes" to it.sizeBytes,
@@ -215,6 +299,45 @@ class TinyAsrExpoModule : Module() {
     AsyncFunction("deleteModel") { fileName: String ->
       engine.unloadNow()
       engine.modelManager.deleteModel(fileName)
+    }
+
+    AsyncFunction("downloadSherpaModel") { modelId: String, promise: Promise ->
+      val mgr = engine.modelManager
+      downloadExecutor.execute {
+        try {
+          val info = mgr.downloadSherpaModel(modelId) { downloaded, total, progress ->
+            sendEvent(
+              "onSherpaDownloadProgress",
+              mapOf(
+                "modelId" to modelId,
+                "downloadedBytes" to downloaded,
+                "totalBytes" to total,
+                "progress" to progress
+              )
+            )
+          }
+          promise.resolve(
+            mapOf(
+              "fileName" to info.fileName,
+              "sizeBytes" to info.sizeBytes,
+              "path" to info.path
+            )
+          )
+        } catch (cancelled: ModelManager.DownloadCancelledException) {
+          promise.reject("ERR_DOWNLOAD_CANCELLED", cancelled.message, cancelled)
+        } catch (t: Throwable) {
+          promise.reject("ERR_DOWNLOAD_FAILED", t.message ?: "Model download failed", t)
+        }
+      }
+    }
+
+    Function("cancelSherpaDownload") { modelId: String ->
+      engine.modelManager.cancelSherpaDownload(modelId)
+    }
+
+    AsyncFunction("deleteSherpaModel") { modelId: String ->
+      engine.unloadNow()
+      engine.modelManager.deleteSherpaModel(modelId)
     }
 
     AsyncFunction("getSettings") {
@@ -296,8 +419,133 @@ class TinyAsrExpoModule : Module() {
       true
     }
 
+    AsyncFunction("pickAudioFile") { promise: Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null) {
+        promise.reject("ERR_NO_ACTIVITY", "No active screen available to pick an audio file.", null)
+        return@AsyncFunction
+      }
+      pendingAudioPickPromise?.resolve(null)
+      pendingAudioPickPromise = promise
+      val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "*/*"
+        putExtra(
+          Intent.EXTRA_MIME_TYPES,
+          arrayOf("audio/*", "application/ogg", "video/mp4", "video/webm", "video/x-matroska")
+        )
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      try {
+        activity.startActivityForResult(intent, REQ_PICK_AUDIO)
+      } catch (t: Throwable) {
+        pendingAudioPickPromise = null
+        promise.reject("ERR_PICK_AUDIO", t.message ?: "Could not open file picker.", t)
+      }
+    }
+
+    AsyncFunction("inspectAudioFile") { uriString: String, promise: Promise ->
+      downloadExecutor.execute {
+        try {
+          val meta = AudioFileDecoder.inspect(context, Uri.parse(uriString))
+          promise.resolve(
+            mapOf(
+              "uri" to meta.uri,
+              "displayName" to meta.displayName,
+              "sizeBytes" to meta.sizeBytes,
+              "durationSeconds" to meta.durationSeconds,
+              "mimeType" to meta.mimeType
+            )
+          )
+        } catch (t: Throwable) {
+          promise.reject("ERR_INSPECT_AUDIO", t.message ?: "Could not read audio file.", t)
+        }
+      }
+    }
+
+    Function("consumePendingSharedAudio") {
+      val cached = pendingSharedAudioUri
+      if (cached != null) {
+        pendingSharedAudioUri = null
+        return@Function cached
+      }
+      val intent = appContext.currentActivity?.intent
+      val fromIntent = extractSharedAudioUri(intent)
+      if (fromIntent != null) {
+        // Clear so rotating or returning to the screen does not re-trigger the same share
+        intent?.action = Intent.ACTION_MAIN
+        return@Function fromIntent.toString()
+      }
+      null
+    }
+
+    Function("startFileTranscription") { uriString: String, engineId: String?, language: String?, packFile: String? ->
+      fileTranscriber.start(
+        uriString = uriString,
+        engineIdOverride = engineId,
+        languageOverride = language,
+        packFileOverride = packFile,
+        listener = object : FileTranscriptionListener {
+          override fun onUpdate(update: FileTranscriptionUpdate) {
+            sendEvent(
+              "onFileTranscriptionProgress",
+              mapOf(
+                "state" to update.state,
+                "fileName" to update.fileName,
+                "progress" to update.progress,
+                "decodedSeconds" to update.decodedSeconds,
+                "totalSeconds" to update.totalSeconds,
+                "etaSeconds" to update.etaSeconds,
+                "speedX" to update.speedX,
+                "wordsPerSecond" to update.wordsPerSecond,
+                "wordCount" to update.wordCount,
+                "detectedLanguage" to update.detectedLanguage,
+                "engineUsed" to update.engineUsed,
+                "fullText" to update.fullText,
+                "error" to (update.error ?: ""),
+                "segments" to update.segments.map { seg ->
+                  mapOf(
+                    "start" to seg.start,
+                    "end" to seg.end,
+                    "text" to seg.text,
+                    "language" to seg.language
+                  )
+                }
+              )
+            )
+          }
+        }
+      )
+      true
+    }
+
+    Function("cancelFileTranscription") {
+      fileTranscriber.cancel()
+      true
+    }
+
     OnDestroy {
       if (ownsDictation) engine.cancelDictation()
     }
+  }
+
+  private fun extractSharedAudioUri(intent: Intent?): Uri? {
+    if (intent == null) return null
+    if (intent.action == Intent.ACTION_SEND) {
+      val type = intent.type ?: ""
+      if (type.startsWith("audio/") || type == "application/ogg" || type.startsWith("video/")) {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+          @Suppress("DEPRECATION")
+          intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+      }
+    }
+    return null
+  }
+
+  companion object {
+    private const val REQ_PICK_AUDIO = 42071
   }
 }
