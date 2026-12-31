@@ -1,10 +1,8 @@
 package expo.modules.tinyasr.ime
 
-import android.animation.ObjectAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
-import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -15,13 +13,14 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.widget.TextViewCompat
 import expo.modules.tinyasr.R
 
 /** What the keyboard is doing right now. */
@@ -35,15 +34,14 @@ internal data class LanguageOption(val label: String, val selected: Boolean, val
 internal data class Notice(val title: Int, val action: Int, val onAction: () -> Unit)
 
 /**
- * The voice keyboard's UI. It only draws state and reports taps; [TinyDictateImeService] decides
- * what they mean.
+ * The voice keyboard's UI: one row of keys, so the app underneath stays visible. It only draws
+ * state and reports taps; [TinyDictateImeService] decides what they mean.
  *
- *   language ▾                     undo  settings
- *                 ····  ( mic )  ····
- *                     Tap to speak
- *   ⌨  [         space / cancel         ]  ⌫   ↵
+ *   ready      ⌨  Auto ▾  Ready    ↶  ⌫  ↵  [ mic ]
+ *   speaking   ✕  ıllıılıllı  Auto · Hindi ▾  [ stop ]
  *
- * The language list and setup notices replace the middle section, so the height never jumps.
+ * Setup notices and messages replace the row, so the height never jumps. Only the language chip
+ * opens a second row above it.
  */
 @SuppressLint("ViewConstructor")
 internal class VoiceKeyboardView(
@@ -60,39 +58,54 @@ internal class VoiceKeyboardView(
     fun onUndo()
     fun onSwitchKeyboard()
     fun onPickKeyboard()
-    fun onSpaceOrCancel()
+    fun onCancel()
     fun onBackspace()
     fun onEnter()
     fun onKeyFeedback(view: View)
   }
 
-  private val landscape =
-    resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-
   private val languageLabel = text(14f, theme.text, bold = true).apply {
     maxLines = 1
+    maxWidth = dp(120)
     ellipsize = TextUtils.TruncateAt.END
   }
   private val languageChip: View
-  private val undoButton: View
+  private val languageRow = LinearLayout(context)
+  private val languageList = LinearLayout(context)
+  private val languageScroll = HorizontalScrollView(context)
+
+  private val keyRow = LinearLayout(context)
+  private val keyboardKey: View
+  private val cancelKey: View
   private val waveform = WaveformView(context)
-  private val micShape = GradientDrawable().apply {
-    setColor(theme.accent)
-    cornerRadius = dp(MIC_SIZE) / 2f
+  private val progress = text(14f, theme.textMuted).apply {
+    gravity = Gravity.CENTER
+    maxLines = 1
+    ellipsize = TextUtils.TruncateAt.END
   }
-  private val micButton: ImageView
-  private val status = text(14f, theme.textMuted)
-  private val stage: View
-  private val languagePanel = ScrollView(context)
-  private val noticePanel = LinearLayout(context)
-  private val spaceLabel = text(14f, theme.textMuted)
-  private val enterIcon: ImageView
+  private val activity = FrameLayout(context)
+  private val ready = text(14f, theme.textMuted).apply {
+    gravity = Gravity.CENTER
+    maxLines = 1
+    ellipsize = TextUtils.TruncateAt.END
+  }
+  private val undoKey: View
+  private val backspaceKey: View
+  private val enterKey: View
+  private val enterIcon = icon(R.drawable.td_enter, theme.text)
+  private val micKey: View
+  private val micIcon = icon(R.drawable.td_mic, theme.onAccent)
+
+  /** Takes the place of [keyRow] for setup notices and messages. */
+  private val messageRow = LinearLayout(context)
+  private var notice: Notice? = null
+  private val clearMessage = Runnable { showKeys() }
 
   /** System areas that this view, rather than its window, has to keep free. */
   private var receivedInsets = Insets.NONE
 
   val isLanguagePanelOpen: Boolean
-    get() = languagePanel.visibility == VISIBLE
+    get() = languageRow.visibility == VISIBLE
 
   init {
     orientation = VERTICAL
@@ -104,15 +117,41 @@ internal class VoiceKeyboardView(
       insets
     }
 
-    // Top row
+    // Second row, only while choosing a language
+    languageScroll.apply {
+      isHorizontalScrollBarEnabled = false
+      isHorizontalFadingEdgeEnabled = true
+      addView(languageList)
+    }
+    languageRow.apply {
+      visibility = GONE
+      addView(languageScroll, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+      addView(iconKey(icon(R.drawable.td_tune, theme.text), R.string.td_cd_settings).apply {
+        tap { actions.onSettings() }
+      }, key(KEY_WIDTH))
+    }
+    addView(languageRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(ROW_HEIGHT)).apply {
+      bottomMargin = dp(KEY_GAP)
+    })
+
+    // The keys
+    keyboardKey = iconKey(icon(R.drawable.td_keyboard, theme.text), R.string.td_cd_keyboard).apply {
+      tap { actions.onSwitchKeyboard() }
+      setOnLongClickListener {
+        actions.onPickKeyboard()
+        true
+      }
+    }
+    cancelKey = iconKey(icon(R.drawable.td_close, theme.text), R.string.td_cd_cancel).apply {
+      tap { actions.onCancel() }
+    }
     languageChip = LinearLayout(context).apply {
       gravity = Gravity.CENTER_VERTICAL
-      setPadding(dp(14), 0, dp(8), 0)
-      background = keyBackground(theme.keyQuiet, dp(20))
-      addView(languageLabel)
-      addView(icon(R.drawable.td_chevron_down, theme.textMuted), LayoutParams(dp(20), dp(20)).apply {
-        marginStart = dp(2)
-      })
+      setPadding(dp(12), 0, dp(6), 0)
+      background = keyBackground(theme.keyQuiet)
+      // The weight lets a long name shrink instead of pushing the arrow out.
+      addView(languageLabel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 1f))
+      addView(icon(R.drawable.td_chevron_down, theme.textMuted), LayoutParams(dp(20), dp(20)))
       tap { actions.onLanguage() }
       setOnLongClickListener {
         actions.onKeyFeedback(it)
@@ -120,108 +159,48 @@ internal class VoiceKeyboardView(
         true
       }
     }
-    undoButton = LinearLayout(context).apply {
-      gravity = Gravity.CENTER_VERTICAL
-      setPadding(dp(10), 0, dp(14), 0)
-      background = keyBackground(theme.keyQuiet, dp(20))
-      contentDescription = context.getString(R.string.td_cd_undo)
-      visibility = GONE
-      addView(icon(R.drawable.td_undo, theme.text), LayoutParams(dp(18), dp(18)).apply {
-        marginEnd = dp(6)
-      })
-      addView(text(14f, theme.text, bold = true).apply { setText(R.string.td_key_undo) })
+    waveform.setColor(theme.accent)
+    activity.apply {
+      accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+      progress.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+      addView(waveform, fill())
+      addView(progress, fill())
+    }
+    undoKey = iconKey(icon(R.drawable.td_undo, theme.text), R.string.td_cd_undo).apply {
       tap { actions.onUndo() }
     }
-    val settingsButton = FrameLayout(context).apply {
-      background = keyBackground(0, dp(20))
-      contentDescription = context.getString(R.string.td_cd_settings)
-      addView(icon(R.drawable.td_tune, theme.textMuted), centered(22))
-      tap { actions.onSettings() }
+    backspaceKey = iconKey(icon(R.drawable.td_backspace, theme.text), R.string.td_cd_backspace).apply {
+      repeatWhileHeld { actions.onBackspace() }
     }
-    addView(LinearLayout(context).apply {
-      gravity = Gravity.CENTER_VERTICAL
-      addView(FrameLayout(context).apply {
-        addView(languageChip, FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(40)))
-      }, LayoutParams(0, dp(40), 1f))
-      addView(undoButton, LayoutParams(LayoutParams.WRAP_CONTENT, dp(40)))
-      addView(settingsButton, LayoutParams(dp(44), dp(44)).apply { marginStart = dp(4) })
-    }, LayoutParams(LayoutParams.MATCH_PARENT, dp(44)).apply {
-      marginStart = dp(KEY_GAP)
-      marginEnd = dp(KEY_GAP)
-    })
-
-    // Middle: microphone, or language list, or setup notice
-    waveform.centerRadius = dp(MIC_SIZE) / 2f
-    waveform.centerCorner = { micShape.cornerRadius }
-    waveform.setColors(rest = theme.textMuted, live = theme.accent)
-    micButton = ImageView(context).apply {
-      scaleType = ImageView.ScaleType.FIT_CENTER
-      val inset = dp((MIC_SIZE - 34) / 2)
-      setPadding(inset, inset, inset, inset)
-      background = RippleDrawable(ColorStateList.valueOf(theme.ripple), micShape, null)
+    enterKey = iconKey(enterIcon, R.string.td_cd_enter).apply { tap { actions.onEnter() } }
+    micKey = iconKey(micIcon, R.string.td_cd_start, theme.accent, size = 24).apply {
       tap { actions.onMic() }
     }
-    status.apply {
-      gravity = Gravity.CENTER
-      maxLines = 2
-      ellipsize = TextUtils.TruncateAt.END
-      accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+
+    keyRow.apply {
+      addView(keyboardKey, LayoutParams(dp(KEY_WIDTH), LayoutParams.MATCH_PARENT))
+      addView(cancelKey, LayoutParams(dp(KEY_WIDTH), LayoutParams.MATCH_PARENT))
+      // Whatever the fixed keys leave over, so a long language name can never push one out.
+      addView(LinearLayout(context).apply {
+        addView(activity, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(KEY_GAP) })
+        addView(languageChip, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+        addView(ready, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+      }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(KEY_GAP) })
+      addView(undoKey, key(KEY_WIDTH))
+      addView(backspaceKey, key(KEY_WIDTH))
+      addView(enterKey, key(KEY_WIDTH))
+      addView(micKey, key(MIC_WIDTH))
     }
-    stage = LinearLayout(context).apply {
-      orientation = VERTICAL
-      gravity = Gravity.CENTER
-      addView(FrameLayout(context).apply {
-        addView(waveform, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        addView(micButton, centered(MIC_SIZE))
-      }, LayoutParams(LayoutParams.MATCH_PARENT, dp(if (landscape) MIC_SIZE + 4 else MIC_SIZE + 32)))
-      if (!landscape) addView(status, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-    }
-    languagePanel.apply {
-      visibility = GONE
-      isVerticalFadingEdgeEnabled = true
-    }
-    noticePanel.apply {
-      orientation = VERTICAL
-      gravity = Gravity.CENTER
+    messageRow.apply {
+      gravity = Gravity.CENTER_VERTICAL
       visibility = GONE
     }
     addView(FrameLayout(context).apply {
-      val fill = { FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT) }
-      addView(stage, fill())
-      addView(languagePanel, fill())
-      addView(noticePanel, fill())
-    }, LayoutParams(LayoutParams.MATCH_PARENT, dp(if (landscape) 88 else 156)).apply {
-      topMargin = dp(4)
-      bottomMargin = dp(8)
-    })
+      addView(keyRow, fill())
+      addView(messageRow, fill())
+    }, LayoutParams(LayoutParams.MATCH_PARENT, dp(ROW_HEIGHT)))
 
-    // Bottom row
-    enterIcon = icon(R.drawable.td_enter, theme.onAccent)
-    addView(LinearLayout(context).apply {
-      addView(iconKey(R.drawable.td_keyboard, R.string.td_cd_keyboard).apply {
-        tap { actions.onSwitchKeyboard() }
-        setOnLongClickListener {
-          actions.onPickKeyboard()
-          true
-        }
-      }, keyParams(1.3f))
-      addView(FrameLayout(context).apply {
-        background = keyBackground(theme.key, dp(KEY_RADIUS))
-        addView(spaceLabel, FrameLayout.LayoutParams(
-          LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER
-        ))
-        tap { actions.onSpaceOrCancel() }
-      }, keyParams(4f))
-      addView(iconKey(R.drawable.td_backspace, R.string.td_cd_backspace).apply {
-        repeatWhileHeld { actions.onBackspace() }
-      }, keyParams(1.3f))
-      addView(FrameLayout(context).apply {
-        background = keyBackground(theme.accent, dp(KEY_RADIUS))
-        addView(enterIcon, centered(22))
-        tap { actions.onEnter() }
-      }, keyParams(1.3f))
-    }, LayoutParams(LayoutParams.MATCH_PARENT, dp(if (landscape) 42 else 50)))
-
+    showUndo(false)
     showPhase(Phase.IDLE)
   }
 
@@ -250,44 +229,48 @@ internal class VoiceKeyboardView(
   fun showPhase(phase: Phase) {
     val active = phase != Phase.IDLE
     val stoppable = active && phase != Phase.FINISHING
+    val hearing = phase == Phase.LISTENING || phase == Phase.DETECTING
 
-    waveform.setMode(
+    keyboardKey.visible(!active)
+    ready.visible(!active)
+    backspaceKey.visible(!active)
+    enterKey.visible(!active)
+    if (active) showUndo(false)
+    cancelKey.visible(active)
+    activity.visible(active)
+
+    waveform.setLive(hearing)
+    waveform.visible(hearing)
+    progress.visible(active && !hearing)
+    val label = context.getString(
       when (phase) {
-        Phase.IDLE -> WaveformView.Mode.REST
-        Phase.LISTENING, Phase.DETECTING -> WaveformView.Mode.LIVE
-        Phase.PREPARING, Phase.FINISHING -> WaveformView.Mode.BUSY
+        Phase.IDLE -> R.string.td_status_idle
+        Phase.PREPARING -> R.string.td_status_preparing
+        Phase.LISTENING -> R.string.td_status_listening
+        Phase.DETECTING -> R.string.td_status_detecting
+        Phase.FINISHING -> R.string.td_status_finishing
       }
     )
-    micButton.setImageDrawable(
-      context.getDrawable(if (stoppable) R.drawable.td_stop else R.drawable.td_mic)?.mutate()?.apply {
-        setTint(theme.onAccent)
-      }
-    )
-    micButton.contentDescription =
-      context.getString(if (stoppable) R.string.td_cd_stop else R.string.td_cd_start)
-    micButton.alpha = if (phase == Phase.FINISHING) 0.6f else 1f
-    ObjectAnimator.ofFloat(
-      micShape, "cornerRadius", micShape.cornerRadius, dp(MIC_SIZE) * if (stoppable) 0.34f else 0.5f
-    ).setDuration(180).start()
+    progress.text = label
+    activity.contentDescription = label
 
-    spaceLabel.setText(if (active) R.string.td_key_cancel else R.string.td_key_space)
-    spaceLabel.setTextColor(if (active) theme.text else theme.textMuted)
-    showStatus(
-      context.getString(
-        when (phase) {
-          Phase.IDLE -> R.string.td_status_idle
-          Phase.PREPARING -> R.string.td_status_preparing
-          Phase.LISTENING -> R.string.td_status_listening
-          Phase.DETECTING -> R.string.td_status_detecting
-          Phase.FINISHING -> R.string.td_status_finishing
-        }
-      )
+    micIcon.setImageDrawable(
+      tinted(if (stoppable) R.drawable.td_stop else R.drawable.td_mic, theme.onAccent)
     )
+    micKey.contentDescription =
+      context.getString(if (stoppable) R.string.td_cd_stop else R.string.td_cd_start)
+    micKey.alpha = if (phase == Phase.FINISHING) 0.6f else 1f
+    showKeys()
   }
 
-  fun showStatus(message: String, isError: Boolean = false) {
-    status.text = message
-    status.setTextColor(if (isError) theme.danger else theme.textMuted)
+  /** Shows [message] in place of the keys for a moment; a tap brings the keys back at once. */
+  fun showMessage(message: String, isError: Boolean = false) {
+    showInsteadOfKeys(message, if (isError) theme.danger else theme.text)
+    messageRow.getChildAt(1).tap { showKeys() }
+    messageRow.addView(iconKey(icon(R.drawable.td_mic, theme.onAccent), R.string.td_cd_start, theme.accent, 24).apply {
+      tap { actions.onMic() }
+    }, key(MIC_WIDTH))
+    postDelayed(clearMessage, if (isError) ERROR_MS else MESSAGE_MS)
   }
 
   fun showLevel(level: Float) = waveform.pushLevel(level)
@@ -298,84 +281,118 @@ internal class VoiceKeyboardView(
   }
 
   fun showUndo(visible: Boolean) {
-    undoButton.visibility = if (visible) VISIBLE else GONE
+    undoKey.visible(visible)
+    ready.text = if (visible) "" else context.getString(R.string.td_status_idle)
   }
 
   fun showEnterKey(key: EnterKey) {
-    enterIcon.setImageDrawable(context.getDrawable(key.icon)?.mutate()?.apply { setTint(theme.onAccent) })
-    (enterIcon.parent as View).contentDescription = context.getString(key.label)
+    enterIcon.setImageDrawable(tinted(key.icon, theme.text))
+    enterKey.contentDescription = context.getString(key.label)
   }
 
-  /** Replaces the microphone with a message and one button; `null` brings the microphone back. */
-  fun showNotice(notice: Notice?) {
-    noticePanel.removeAllViews()
-    if (notice != null) {
-      noticePanel.addView(text(15f, theme.text, bold = true).apply {
-        setText(notice.title)
-        gravity = Gravity.CENTER
-      })
-      noticePanel.addView(text(14f, theme.onAccent, bold = true).apply {
-        setText(notice.action)
-        gravity = Gravity.CENTER
-        setPadding(dp(20), 0, dp(20), 0)
-        background = keyBackground(theme.accent, dp(22))
-        tap { notice.onAction() }
-      }, LayoutParams(LayoutParams.WRAP_CONTENT, dp(44)).apply {
-        topMargin = dp(if (landscape) 8 else 14)
-        gravity = Gravity.CENTER_HORIZONTAL
+  /** Replaces the keys with what is missing and one button; `null` brings the keys back. */
+  fun showNotice(next: Notice?) {
+    // Apps often restart input while we type; that must not hide a message being shown.
+    if (next == null && notice == null) return
+    notice = next
+    showKeys()
+  }
+
+  /** Back to the normal row: the keys, or the setup notice if something is missing. */
+  private fun showKeys() {
+    removeCallbacks(clearMessage)
+    val next = notice
+    if (next == null) {
+      messageRow.visible(false)
+      messageRow.removeAllViews()
+      keyRow.visible(true)
+      return
+    }
+    closeLanguages()
+    showInsteadOfKeys(context.getString(next.title), theme.text)
+    messageRow.addView(text(14f, theme.onAccent, bold = true).apply {
+      setText(next.action)
+      gravity = Gravity.CENTER
+      maxLines = 2
+      setPadding(dp(14), 0, dp(14), 0)
+      background = keyBackground(theme.accent)
+      tap { next.onAction() }
+    }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT).apply { marginStart = dp(KEY_GAP) })
+  }
+
+  private fun showInsteadOfKeys(message: String, color: Int) {
+    removeCallbacks(clearMessage)
+    messageRow.removeAllViews()
+    messageRow.addView(iconKey(icon(R.drawable.td_keyboard, theme.text), R.string.td_cd_keyboard).apply {
+      tap { actions.onSwitchKeyboard() }
+      setOnLongClickListener {
+        actions.onPickKeyboard()
+        true
+      }
+    }, LayoutParams(dp(KEY_WIDTH), LayoutParams.MATCH_PARENT))
+    messageRow.addView(TextView(context).apply {
+      setTextColor(color)
+      gravity = Gravity.CENTER_VERTICAL
+      maxLines = 3
+      ellipsize = TextUtils.TruncateAt.END
+      accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+      // The row cannot grow, so longer messages and larger font settings get smaller letters.
+      TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 10, 14, 1, TypedValue.COMPLEX_UNIT_SP)
+      text = message
+    }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(10) })
+    messageRow.visible(true)
+    keyRow.visibility = INVISIBLE
+  }
+
+  fun openLanguages(options: List<LanguageOption>, onAdd: () -> Unit) {
+    languageList.removeAllViews()
+    var selected: View? = null
+    for (option in options) {
+      val pill = pill(option.label, option.selected).apply { tap { option.onSelect() } }
+      if (option.selected) selected = pill
+      languageList.addView(pill, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT).apply {
+        marginEnd = dp(KEY_GAP)
       })
     }
-    noticePanel.visibility = if (notice != null) VISIBLE else GONE
-    updateStage()
+    languageList.addView(
+      pill(context.getString(R.string.td_lang_add), selected = false).apply {
+        contentDescription = context.getString(R.string.td_cd_add_language)
+        tap { onAdd() }
+      },
+      LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT)
+    )
+    languageRow.visible(true)
+    languageScroll.post { languageScroll.scrollTo((selected?.left ?: 0) - dp(40), 0) }
   }
 
-  fun openLanguages(options: List<LanguageOption>) {
-    val list = LinearLayout(context).apply { orientation = VERTICAL }
-    for (pair in options.chunked(2)) {
-      list.addView(LinearLayout(context).apply {
-        for (option in pair) addView(languageCell(option), keyParams(1f))
-        if (pair.size == 1) addView(View(context), keyParams(1f))
-      }, LayoutParams(LayoutParams.MATCH_PARENT, dp(46)).apply { bottomMargin = dp(6) })
-    }
-    languagePanel.removeAllViews()
-    languagePanel.addView(list)
-    languagePanel.scrollTo(0, 0)
-    languagePanel.visibility = VISIBLE
-    updateStage()
-  }
+  fun closeLanguages() = languageRow.visible(false)
 
-  fun closeLanguages() {
-    languagePanel.visibility = GONE
-    updateStage()
-  }
-
-  private fun updateStage() {
-    val covered = languagePanel.visibility == VISIBLE || noticePanel.visibility == VISIBLE
-    stage.visibility = if (covered) INVISIBLE else VISIBLE
-    if (languagePanel.visibility == VISIBLE) noticePanel.visibility = GONE
-    else if (noticePanel.childCount > 0) noticePanel.visibility = VISIBLE
-  }
-
-  private fun languageCell(option: LanguageOption): View =
-    text(14f, if (option.selected) theme.onAccent else theme.text, bold = option.selected).apply {
-      text = option.label
+  private fun pill(label: String, selected: Boolean): TextView =
+    text(14f, if (selected) theme.onAccent else theme.text, bold = selected).apply {
+      text = label
       gravity = Gravity.CENTER
       maxLines = 1
-      ellipsize = TextUtils.TruncateAt.END
-      isSelected = option.selected
-      setPadding(dp(10), 0, dp(10), 0)
-      background = keyBackground(if (option.selected) theme.accent else theme.key, dp(KEY_RADIUS))
-      tap { option.onSelect() }
+      isSelected = selected
+      setPadding(dp(16), 0, dp(16), 0)
+      background = keyBackground(if (selected) theme.accent else theme.key)
     }
 
-  private fun iconKey(drawable: Int, description: Int) = FrameLayout(context).apply {
-    background = keyBackground(theme.keyQuiet, dp(KEY_RADIUS))
-    contentDescription = context.getString(description)
-    addView(icon(drawable, theme.text), centered(22))
+  private fun iconKey(icon: ImageView, description: Int, color: Int = theme.keyQuiet, size: Int = 22) =
+    FrameLayout(context).apply {
+      background = keyBackground(color)
+      contentDescription = context.getString(description)
+      addView(icon, FrameLayout.LayoutParams(dp(size), dp(size), Gravity.CENTER))
+    }
+
+  private fun View.visible(show: Boolean) {
+    visibility = if (show) VISIBLE else GONE
   }
 
+  private fun tinted(drawable: Int, tint: Int) =
+    context.getDrawable(drawable)?.mutate()?.apply { setTint(tint) }
+
   private fun icon(drawable: Int, tint: Int) = ImageView(context).apply {
-    setImageDrawable(context.getDrawable(drawable)?.mutate()?.apply { setTint(tint) })
+    setImageDrawable(tinted(drawable, tint))
     importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
   }
 
@@ -385,24 +402,24 @@ internal class VoiceKeyboardView(
     if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
   }
 
-  private fun keyBackground(color: Int, radius: Int): RippleDrawable {
+  private fun keyBackground(color: Int): RippleDrawable {
+    val radius = dp(KEY_RADIUS).toFloat()
     val shape = GradientDrawable().apply {
       setColor(color)
-      cornerRadius = radius.toFloat()
+      cornerRadius = radius
     }
     val mask = GradientDrawable().apply {
       setColor(-1)
-      cornerRadius = radius.toFloat()
+      cornerRadius = radius
     }
     return RippleDrawable(ColorStateList.valueOf(theme.ripple), shape, mask)
   }
 
-  private fun keyParams(weight: Float) = LayoutParams(0, LayoutParams.MATCH_PARENT, weight).apply {
+  private fun key(width: Int) = LayoutParams(dp(width), LayoutParams.MATCH_PARENT).apply {
     marginStart = dp(KEY_GAP)
-    marginEnd = dp(KEY_GAP)
   }
 
-  private fun centered(size: Int) = FrameLayout.LayoutParams(dp(size), dp(size), Gravity.CENTER)
+  private fun fill() = FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
 
   private fun View.tap(action: () -> Unit) {
     setOnClickListener {
@@ -444,9 +461,13 @@ internal class VoiceKeyboardView(
 
   private companion object {
     const val PADDING = 8
-    const val MIC_SIZE = 76
-    const val KEY_RADIUS = 10
-    const val KEY_GAP = 3
+    const val ROW_HEIGHT = 48
+    const val KEY_WIDTH = 44
+    const val MIC_WIDTH = 60
+    const val KEY_RADIUS = 12
+    const val KEY_GAP = 6
+    const val MESSAGE_MS = 3_000L
+    const val ERROR_MS = 8_000L
 
     /** Height of the strip where Android draws its globe key and hide arrow. */
     const val SYSTEM_KEYS_HEIGHT = 48

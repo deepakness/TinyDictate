@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
@@ -29,12 +30,14 @@ class AudioTranscriptionService : Service() {
     when (intent?.action) {
       ACTION_CANCEL -> {
         FileTranscriber.getInstance(applicationContext).cancel()
-        stopSelf()
+        stopSelf(startId)
         return START_NOT_STICKY
       }
       ACTION_STOP -> {
         stopForegroundCompat()
-        stopSelf()
+        // Only if nothing newer is waiting: a file that starts again right after this one would
+        // otherwise be stopped before it could show its notification, which crashes the app.
+        stopSelf(startId)
         return START_NOT_STICKY
       }
       else -> {
@@ -113,15 +116,7 @@ class AudioTranscriptionService : Service() {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-    val contentPending = launchIntent?.let {
-      PendingIntent.getActivity(
-        this,
-        0,
-        it,
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-      )
-    }
+    val contentPending = openAppIntent(this, "transcribing", requestCode = 0)
 
     val builder = NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(android.R.drawable.ic_btn_speak_now)
@@ -130,10 +125,8 @@ class AudioTranscriptionService : Service() {
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .addAction(0, "Cancel", cancelPending)
+      .setContentIntent(contentPending)
 
-    if (contentPending != null) {
-      builder.setContentIntent(contentPending)
-    }
     if (progressPercent in 0..100) {
       builder.setProgress(100, progressPercent, false)
     } else {
@@ -146,6 +139,8 @@ class AudioTranscriptionService : Service() {
     private const val TAG = "AudioTranscribeSvc"
     private const val CHANNEL_ID = "tinydictate_file_transcription"
     private const val NOTIFICATION_ID = 4201
+    private const val FINISHED_CHANNEL_ID = "tinydictate_transcripts"
+    private const val FINISHED_NOTIFICATION_ID = 4202
     const val ACTION_START = "expo.modules.tinyasr.file.START"
     const val ACTION_UPDATE = "expo.modules.tinyasr.file.UPDATE"
     const val ACTION_STOP = "expo.modules.tinyasr.file.STOP"
@@ -171,6 +166,54 @@ class AudioTranscriptionService : Service() {
         Log.w(TAG, "Foreground notification skipped: ${t.message}")
       }
     }
+
+    /** [transcriptId] is null when nothing was saved, for example because the file has no speech. */
+    fun notifyFinished(context: Context, fileName: String, transcriptId: String?, failed: Boolean) {
+      try {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          manager.createNotificationChannel(
+            NotificationChannel(
+              FINISHED_CHANNEL_ID,
+              "Finished transcripts",
+              NotificationManager.IMPORTANCE_DEFAULT
+            ).apply { description = "Tells you when an audio file has been transcribed" }
+          )
+        }
+        val title = when {
+          failed -> "Could not finish transcribing"
+          transcriptId == null -> "No speech found"
+          else -> "Transcript ready"
+        }
+        val route = when {
+          transcriptId != null -> "transcript?id=$transcriptId"
+          else -> "transcribing"
+        }
+        manager.notify(
+          FINISHED_NOTIFICATION_ID,
+          NotificationCompat.Builder(context, FINISHED_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle(title)
+            .setContentText(fileName)
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent(context, route, requestCode = 2))
+            .build()
+        )
+      } catch (t: Throwable) {
+        Log.w(TAG, "Could not show the finished notification: ${t.message}")
+      }
+    }
+
+    private fun openAppIntent(context: Context, route: String, requestCode: Int): PendingIntent =
+      PendingIntent.getActivity(
+        context,
+        requestCode,
+        Intent(Intent.ACTION_VIEW, Uri.parse("tinydictate:///$route")).apply {
+          setPackage(context.packageName)
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      )
 
     fun stop(context: Context) {
       try {

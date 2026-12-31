@@ -11,13 +11,27 @@ export function formatDuration(seconds: number): string {
 }
 
 export function formatEta(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return 'Estimating…';
-  if (seconds < 1) return '<1s left';
-  const total = Math.ceil(seconds);
-  const mins = Math.floor(total / 60);
-  const secs = total % 60;
-  if (mins === 0) return `~${secs}s left`;
-  return secs > 0 ? `~${mins}m ${secs}s left` : `~${mins}m left`;
+  if (!Number.isFinite(seconds) || seconds < 0) return 'Working out the time left…';
+  if (seconds < 60) return 'Less than a minute left';
+  return `About ${hoursAndMinutes(Math.ceil(seconds / 60))} left`;
+}
+
+/** How long a recording is, in words: "48 min". */
+export function formatLength(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '0 sec';
+  if (seconds < 59.5) return `${Math.max(1, Math.round(seconds))} sec`;
+  return hoursAndMinutes(Math.round(seconds / 60));
+}
+
+function hoursAndMinutes(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const rest = minutes % 60;
+  return rest > 0 ? `${Math.floor(minutes / 60)} h ${rest} min` : `${minutes / 60} h`;
+}
+
+/** File name without its extension: "Interview.m4a" becomes "Interview". */
+export function fileTitle(fileName: string): string {
+  return fileName.replace(/\.[a-z0-9]{2,5}$/i, '') || fileName;
 }
 
 export function formatSrtTimestamp(seconds: number): string {

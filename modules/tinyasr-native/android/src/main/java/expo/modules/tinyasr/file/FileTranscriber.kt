@@ -15,6 +15,7 @@ import expo.modules.tinyasr.engine.TinyAsrEngine
 import expo.modules.tinyasr.engine.TinyAsrNative
 import expo.modules.tinyasr.engine.TranscriptAssembler
 import org.json.JSONArray
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class FileTranscriptSegment(
@@ -29,7 +30,10 @@ data class FileTranscriptSegment(
  * since the previous event so long multi-hour recordings stay O(1) per tick).
  */
 data class FileTranscriptionUpdate(
+  val jobId: String,
   val state: String, // "running" | "done" | "cancelled" | "error"
+  /** The text is in [TranscriptStore] under [jobId]. */
+  val saved: Boolean,
   val uri: String,
   val fileName: String,
   val sizeBytes: Long,
@@ -48,10 +52,11 @@ data class FileTranscriptionUpdate(
 )
 
 /**
- * Full persisted snapshot kept in memory so navigating away from `/transcribe` (or a JS reload)
+ * Full persisted snapshot kept in memory so leaving the progress screen (or a JS reload)
  * restores the running job, Cancel button, and all transcribed segments seamlessly.
  */
 data class FileTranscriptionSnapshot(
+  val jobId: String,
   val state: String,
   val uri: String,
   val fileName: String,
@@ -82,6 +87,25 @@ class FileTranscriber private constructor(context: Context) {
   private val engine = TinyAsrEngine.getInstance(appContext)
   private val running = AtomicBoolean(false)
   private val cancelled = AtomicBoolean(false)
+  private val lock = Any()
+
+  /** Set when a job is stopped only to start again with other choices. */
+  @Volatile
+  private var discardText = false
+
+  /** The job to run as soon as the cancelled one has let go of the engine. */
+  private var pendingLaunch: (() -> Unit)? = null
+
+  /** Reports the waiting job as cancelled if it never gets to run. */
+  private var pendingCancelled: (() -> Unit)? = null
+
+  /** No "transcript ready" notification while the user is looking at the app. */
+  @Volatile
+  var appVisible = false
+
+  val transcripts = TranscriptStore(File(appContext.filesDir, "transcripts"))
+
+  private var lastJobId = 0L
 
   @Volatile
   private var latestSnapshot: FileTranscriptionSnapshot? = null
@@ -96,21 +120,76 @@ class FileTranscriber private constructor(context: Context) {
     return true
   }
 
-  fun cancel() {
-    cancelled.set(true)
+  /** Text recognized so far is kept as an unfinished transcript, unless [discard] is set. */
+  fun cancel(discard: Boolean = false) {
+    synchronized(lock) {
+      pendingLaunch = null
+      pendingCancelled?.invoke()
+      pendingCancelled = null
+      if (!running.get()) return
+      discardText = discard
+      cancelled.set(true)
+    }
   }
 
+  /** Returns the job's id. Right after [cancel], the new job waits for the old one to stop. */
   fun start(
     uriString: String,
     engineIdOverride: String?,
     languageOverride: String?,
     packFileOverride: String?,
     listener: FileTranscriptionListener
-  ) {
-    if (!running.compareAndSet(false, true)) {
-      throw IllegalStateException("Another audio file is already being transcribed.")
+  ): String {
+    synchronized(lock) {
+      // Also keeps ids unique when two jobs start within the same millisecond.
+      val jobId = maxOf(System.currentTimeMillis(), lastJobId + 1).also { lastJobId = it }.toString()
+      val job = {
+        launch(jobId, uriString, engineIdOverride, languageOverride, packFileOverride, listener)
+      }
+      if (!running.get()) {
+        job()
+      } else if (cancelled.get()) {
+        pendingLaunch = job
+        pendingCancelled = { listener.onUpdate(cancelledBeforeStart(jobId, uriString)) }
+      } else {
+        throw IllegalStateException("Another audio file is already being transcribed.")
+      }
+      return jobId
     }
+  }
+
+  private fun cancelledBeforeStart(jobId: String, uri: String) = FileTranscriptionUpdate(
+    jobId = jobId,
+    state = "cancelled",
+    saved = false,
+    uri = uri,
+    fileName = "",
+    sizeBytes = -1L,
+    progress = 0.0,
+    decodedSeconds = 0.0,
+    totalSeconds = 0.0,
+    etaSeconds = -1.0,
+    speedX = 0.0,
+    wordsPerSecond = 0.0,
+    wordCount = 0,
+    detectedLanguage = "",
+    engineUsed = "",
+    newSegments = emptyList(),
+    totalSegments = 0
+  )
+
+  /** Call with [lock] held. */
+  private fun launch(
+    jobId: String,
+    uriString: String,
+    engineIdOverride: String?,
+    languageOverride: String?,
+    packFileOverride: String?,
+    listener: FileTranscriptionListener
+  ) {
+    running.set(true)
     cancelled.set(false)
+    discardText = false
     engine.setFileBusy(true)
 
     engine.postToEngineThread {
@@ -158,7 +237,20 @@ class FileTranscriber private constructor(context: Context) {
 
         val displayName = meta?.displayName ?: "audio"
         val sizeBytes = meta?.sizeBytes ?: -1L
+        val saved = state != "running" && saveTranscript(
+          TranscriptInfo(
+            id = jobId,
+            fileName = displayName,
+            createdAt = System.currentTimeMillis(),
+            durationSeconds = if (state == "done" && totalSec > 0.0) totalSec else decodedSec,
+            languages = TranscriptStore.languagesOf(allSegments),
+            engineUsed = engineUsed,
+            complete = state == "done"
+          ),
+          allSegments
+        )
         latestSnapshot = FileTranscriptionSnapshot(
+          jobId = jobId,
           state = state,
           uri = uriString,
           fileName = displayName,
@@ -178,7 +270,9 @@ class FileTranscriber private constructor(context: Context) {
 
         listener.onUpdate(
           FileTranscriptionUpdate(
+            jobId = jobId,
             state = state,
+            saved = saved,
             uri = uriString,
             fileName = displayName,
             sizeBytes = sizeBytes,
@@ -196,6 +290,11 @@ class FileTranscriber private constructor(context: Context) {
             error = error
           )
         )
+        if (!appVisible && (state == "done" || state == "error")) {
+          AudioTranscriptionService.notifyFinished(
+            appContext, displayName, jobId.takeIf { saved }, failed = state == "error"
+          )
+        }
       }
 
       try {
@@ -261,9 +360,26 @@ class FileTranscriber private constructor(context: Context) {
       } finally {
         AudioTranscriptionService.stop(appContext)
         engine.scheduleIdleUnloadFromFileLocked()
-        engine.setFileBusy(false)
-        running.set(false)
+        synchronized(lock) {
+          engine.setFileBusy(false)
+          running.set(false)
+          val next = pendingLaunch
+          pendingLaunch = null
+          pendingCancelled = null
+          next?.invoke()
+        }
       }
+    }
+  }
+
+  private fun saveTranscript(info: TranscriptInfo, segments: List<FileTranscriptSegment>): Boolean {
+    if (discardText || segments.isEmpty()) return false
+    return try {
+      transcripts.save(info, segments)
+      true
+    } catch (t: Throwable) {
+      Log.e(TAG, "Could not save the transcript", t)
+      false
     }
   }
 
@@ -385,11 +501,7 @@ class FileTranscriber private constructor(context: Context) {
 
       if (forceState == "running") {
         val pct = (progress * 100).toInt().coerceIn(0, 99)
-        val detail = if (eta >= 0.0) {
-          "${pct}% · ~${eta.toInt()}s left · ${"%.1f".format(wps)} words/s"
-        } else {
-          "${pct}% · ${"%.1f".format(wps)} words/s"
-        }
+        val detail = progressText(pct, eta)
         AudioTranscriptionService.startOrUpdate(
           appContext,
           "Transcribing ${meta.displayName}",
@@ -627,11 +739,7 @@ class FileTranscriber private constructor(context: Context) {
 
       if (forceState == "running") {
         val pct = (progress * 100).toInt().coerceIn(0, 99)
-        val detail = if (eta >= 0.0) {
-          "${pct}% · ~${eta.toInt()}s left · ${"%.1f".format(wps)} words/s"
-        } else {
-          "${pct}% · ${"%.1f".format(wps)} words/s"
-        }
+        val detail = progressText(pct, eta)
         AudioTranscriptionService.startOrUpdate(
           appContext,
           "Transcribing ${meta.displayName}",
@@ -688,6 +796,16 @@ class FileTranscriber private constructor(context: Context) {
     vad.reset()
 
     emitProgress(totalDecoded, forceState = "done")
+  }
+
+  private fun progressText(percent: Int, etaSeconds: Double): String = when {
+    etaSeconds < 0.0 -> "$percent%"
+    etaSeconds < 60.0 -> "$percent% · less than a minute left"
+    else -> {
+      val minutes = kotlin.math.ceil(etaSeconds / 60.0).toInt()
+      val left = if (minutes < 60) "$minutes min" else "${minutes / 60} h ${minutes % 60} min"
+      "$percent% · about $left left"
+    }
   }
 
   private fun concatChunks(chunks: List<FloatArray>): FloatArray {

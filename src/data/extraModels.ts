@@ -306,15 +306,32 @@ export function findAsrModel(id: string | null | undefined): AsrModelOption | un
   return ALL_ASR_MODELS.find((m) => m.id === id);
 }
 
+/** Languages of this app that Whisper does not know. Checked against `SherpaCatalogNative.kt`. */
+const WHISPER_MISSING = ['or', 'ky', 'ku'];
+
 export function modelSupportsLanguage(model: AsrModelOption, langCode: string): boolean {
   if (!langCode || langCode === 'all' || langCode === 'auto') return true;
-  if (model.languages.includes('*')) return true;
   const lower = langCode.toLowerCase();
   const base = lower.split(/[-_]/)[0];
+  if (model.id.startsWith('whisper-')) {
+    // Only the large model was trained on Cantonese.
+    return !WHISPER_MISSING.includes(base) && (base !== 'yue' || model.id === 'whisper-turbo');
+  }
+  if (model.languages.includes('*')) return true;
   return model.languages.some((code) => {
     const c = code.toLowerCase();
     return c === lower || c === base || c.startsWith(`${base}-`);
   });
+}
+
+/**
+ * Whether Auto-detect can use this model for these languages. When it cannot, TinyASR is used.
+ * Must match `SherpaCatalogNative.supportsRequest`.
+ */
+export function modelUsedForAuto(model: AsrModelOption, langCodes: string[]): boolean {
+  if (model.backend === 'tinyasr') return true;
+  if (new Set(langCodes).size > 1 && !model.builtInAutoDetect) return false;
+  return langCodes.every((code) => modelSupportsLanguage(model, code));
 }
 
 export function filterModelsByLanguage(langCode: string | null | undefined): AsrModelOption[] {

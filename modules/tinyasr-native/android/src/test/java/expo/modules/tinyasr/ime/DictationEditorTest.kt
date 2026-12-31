@@ -107,11 +107,13 @@ class DictationEditorTest {
   }
 
   @Test
-  fun droppingUnconfirmedWordsKeepsConfirmedOnes() {
-    val field = FakeField()
+  fun languageSwitchCanRemoveEverythingWrittenSoFar() {
+    val field = FakeField("Hi.")
     val editor = DictationEditor { field.connection }
-    editor.apply(delta(commit = "Hello", partial = " wor"))
-    editor.dropUnconfirmed()
-    assertEquals("Hello", field.content)
+    editor.apply(delta(commit = "Cull"))
+    editor.apply(delta(replace = ""))
+    assertEquals("Hi.", field.content)
+    editor.apply(delta(commit = "कल"))
+    assertEquals("Hi. कल", field.content)
   }
 }

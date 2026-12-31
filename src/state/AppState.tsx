@@ -6,10 +6,8 @@ import {
   type InstalledModel,
   type ModelDownloadProgressEvent,
   type SetupStatus,
-  type SharedAudioEvent,
   type SherpaDownloadProgressEvent,
 } from '@native';
-import { router } from 'expo-router';
 import {
   createContext,
   useCallback,
@@ -22,7 +20,7 @@ import {
 } from 'react';
 import { AppState as NativeAppState } from 'react-native';
 
-import { findAsrModel } from '@/data/extraModels';
+import { findAsrModel, modelSupportsLanguage } from '@/data/extraModels';
 import {
   LID_FILE,
   VAD_FILE,
@@ -100,8 +98,8 @@ interface AppStateValue {
   addLanguage: (language: Language) => Promise<void>;
   removeLanguage: (language: Language) => Promise<void>;
   selectLanguage: (language: Language | 'auto') => Promise<void>;
-  selectEngine: (engineId: string) => Promise<void>;
-  downloadSherpaModel: (modelId: string) => Promise<void>;
+  /** Starts using the model once it is downloaded. */
+  downloadSherpaModel: (modelId: string, use: 'everywhere' | 'files') => Promise<void>;
   cancelSherpaDownload: (modelId: string) => void;
   deleteSherpaModel: (modelId: string) => Promise<void>;
   /** Downloads whatever the chosen languages still need. Also used to retry. */
@@ -155,30 +153,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const checkSharedAudio = () => {
-      if (!isNativeModuleAvailable) return;
-      const uri = getNativeModule().consumePendingSharedAudio();
-      if (uri) {
-        router.navigate({ pathname: '/transcribe', params: { uri } });
-      }
-    };
-
     const appSub = NativeAppState.addEventListener('change', (state) => {
-      if (state === 'active') {
-        refresh();
-        checkSharedAudio();
-      }
-    });
-    const shareSub = addTinyAsrListener<SharedAudioEvent>('onSharedAudioReceived', () => {
-      checkSharedAudio();
+      if (state === 'active') refresh();
     });
 
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial load from native storage
-    refresh().then(checkSharedAudio);
-    return () => {
-      appSub.remove();
-      shareSub.remove();
-    };
+    refresh();
+    return () => appSub.remove();
   }, [refresh]);
 
   const updateSettings = useCallback(async (patch: Partial<DictationSettings>) => {
@@ -314,11 +295,38 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       }
       if (isNativeModuleAvailable) {
         await releasePacks([...new Set(languages.map((l) => l.packFile))], next);
+        // Extra models are reached through a language, so do not leave one behind that none can use.
+        const native = getNativeModule();
+        const unused = [...installedSherpaModels, ...partialSherpaModels]
+          .map((m) => m.fileName)
+          .filter((id) => {
+            const model = findAsrModel(id);
+            return (
+              model &&
+              !model.languages.includes('*') &&
+              !sherpaDownloads[id] &&
+              !next.some((l) => modelSupportsLanguage(model, l.code))
+            );
+          });
+        for (const id of unused) {
+          await native.deleteSherpaModel(id);
+          if (settings.activeEngine === id) patch.activeEngine = 'tinyasr';
+          if (settings.fileEngine === id) patch.fileEngine = 'auto';
+        }
       }
       await updateSettings(patch);
       await refresh();
     },
-    [languages, refresh, releasePacks, settings, updateSettings]
+    [
+      installedSherpaModels,
+      languages,
+      partialSherpaModels,
+      refresh,
+      releasePacks,
+      settings,
+      sherpaDownloads,
+      updateSettings,
+    ]
   );
 
   const setLanguages = useCallback(
@@ -352,15 +360,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [downloadFor, languages, updateSettings]
   );
 
-  const selectEngine = useCallback(
-    async (engineId: string) => {
-      await updateSettings({ activeEngine: engineId, fileEngine: 'auto' });
-    },
-    [updateSettings]
-  );
-
   const downloadSherpaModel = useCallback(
-    async (modelId: string) => {
+    async (modelId: string, use: 'everywhere' | 'files') => {
       if (!isNativeModuleAvailable) return;
       ensureVadDownloaded();
       const spec = findAsrModel(modelId);
@@ -376,6 +377,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       }));
       try {
         await getNativeModule().downloadSherpaModel(modelId);
+        await updateSettings(
+          use === 'files' ? { fileEngine: modelId } : { activeEngine: modelId }
+        );
         setSherpaDownloads((prev) => {
           const next = { ...prev };
           delete next[modelId];
@@ -406,7 +410,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         await refresh();
       }
     },
-    [ensureVadDownloaded, refresh]
+    [ensureVadDownloaded, refresh, updateSettings]
   );
 
   const cancelSherpaDownload = useCallback(
@@ -474,7 +478,6 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       addLanguage,
       removeLanguage,
       selectLanguage,
-      selectEngine,
       downloadSherpaModel,
       cancelSherpaDownload,
       deleteSherpaModel,
@@ -501,7 +504,6 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       addLanguage,
       removeLanguage,
       selectLanguage,
-      selectEngine,
       downloadSherpaModel,
       cancelSherpaDownload,
       deleteSherpaModel,

@@ -4,7 +4,11 @@ import * as SystemUI from 'expo-system-ui';
 import { useEffect } from 'react';
 
 import { AppStateProvider, useAppState } from '@/state/AppState';
+import { FileJobsProvider } from '@/state/FileJobs';
 import { ThemeProvider, useTheme } from '@/theme';
+
+// A screen opened from a notification or the keyboard has the tabs behind it to go back to.
+export const unstable_settings = { anchor: '(tabs)' };
 
 SplashScreen.preventAutoHideAsync();
 
@@ -41,7 +45,7 @@ function Navigator() {
   if (!ready) return null;
 
   return (
-    <>
+    <FileJobsProvider>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <Stack
         screenOptions={{
@@ -49,16 +53,20 @@ function Navigator() {
           headerShadowVisible: false,
           headerStyle: { backgroundColor: colors.background },
           headerTintColor: colors.text,
-          headerTitleStyle: { fontSize: 20, fontWeight: '600' },
+          headerTitleStyle: { fontSize: 22, fontWeight: '600' },
         }}
       >
-        <Stack.Screen name="index" options={{ headerShown: false }} />
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="onboarding" options={{ headerShown: false, animation: 'fade' }} />
-        <Stack.Screen name="languages" options={{ title: 'Languages' }} />
-        <Stack.Screen name="models" options={{ title: 'Speech models' }} />
-        <Stack.Screen name="transcribe" options={{ title: 'Transcribe audio' }} />
+        <Stack.Screen name="add-languages" options={{ title: 'Add languages' }} />
+        <Stack.Screen name="quality" options={{ title: '' }} />
+        <Stack.Screen name="transcribing" options={{ title: '' }} />
+        <Stack.Screen name="transcript" options={{ title: '' }} />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+        <Stack.Screen name="my-words" options={{ title: 'My words' }} />
+        <Stack.Screen name="advanced" options={{ title: 'Advanced' }} />
+        <Stack.Screen name="about" options={{ title: 'About and privacy' }} />
       </Stack>
-    </>
+    </FileJobsProvider>
   );
 }
