@@ -43,6 +43,19 @@ export function formatSegmentsAsSrt(segments: FileTranscriptSegment[]): string {
     .join('\n\n');
 }
 
+export function joinSegmentsAsText(segments: FileTranscriptSegment[]): string {
+  let out = '';
+  for (const seg of segments) {
+    const piece = seg.text.trim();
+    if (!piece) continue;
+    if (out && !out.endsWith('\n') && !piece.startsWith('\n')) {
+      out += ' ';
+    }
+    out += piece;
+  }
+  return out;
+}
+
 export function formatSegmentsWithTimestamps(segments: FileTranscriptSegment[]): string {
   return segments
     .filter((seg) => seg.text.trim().length > 0)

@@ -60,6 +60,21 @@ class AudioTranscriptionService : Service() {
     }
   }
 
+  override fun onTimeout(startId: Int) {
+    handleSystemTimeout()
+  }
+
+  override fun onTimeout(startId: Int, fgsType: Int) {
+    handleSystemTimeout()
+  }
+
+  private fun handleSystemTimeout() {
+    Log.w(TAG, "Foreground service time limit reached; cancelling cleanly and preserving partial transcript")
+    FileTranscriber.getInstance(applicationContext).cancel()
+    stopForegroundCompat()
+    stopSelf()
+  }
+
   private fun stopForegroundCompat() {
     try {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {

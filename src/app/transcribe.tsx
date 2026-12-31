@@ -3,11 +3,12 @@ import {
   getNativeModule,
   isNativeModuleAvailable,
   type AudioFileMetadata,
+  type FileTranscriptSegment,
   type FileTranscriptionProgressEvent,
 } from '@native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, Share, Text, View } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { FlatList, Pressable, ScrollView, Share, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from '@/components/Icon';
@@ -15,14 +16,31 @@ import { Button, ProgressBar } from '@/components/ui';
 import { ALL_ASR_MODELS, findAsrModel } from '@/data/extraModels';
 import { languageLabel } from '@/data/languages';
 import { formatBytes } from '@/data/modelCatalog';
+import { requestNotifications } from '@/data/permissions';
 import {
   formatDuration,
   formatEta,
   formatSegmentsAsSrt,
   formatSegmentsWithTimestamps,
+  joinSegmentsAsText,
 } from '@/data/subtitles';
 import { useAppState } from '@/state/AppState';
 import { makeStyles, useTheme } from '@/theme';
+
+interface ProgressSummary {
+  state: 'running' | 'done' | 'cancelled' | 'error';
+  fileName: string;
+  progress: number;
+  decodedSeconds: number;
+  totalSeconds: number;
+  etaSeconds: number;
+  speedX: number;
+  wordsPerSecond: number;
+  wordCount: number;
+  detectedLanguage: string;
+  engineUsed: string;
+  error: string;
+}
 
 export default function TranscribeScreen() {
   const { uri: sharedUri } = useLocalSearchParams<{ uri?: string }>();
@@ -31,24 +49,72 @@ export default function TranscribeScreen() {
   const insets = useSafeAreaInsets();
   const { settings, languages, installedFiles, installedSherpaIds } = useAppState();
 
-  const [file, setFile] = useState<AudioFileMetadata | null>(null);
+  // Read any active/completed native job synchronously once on mount so leaving the screen or
+  // reloading JS restores live progress, Cancel button, and all transcribed segments with zero flicker.
+  const [initialSnap] = useState(() => {
+    if (!isNativeModuleAvailable) return null;
+    const snap = getNativeModule().getFileTranscriptionState();
+    if (!snap) return null;
+    if (sharedUri && snap.state !== 'running' && snap.uri !== sharedUri) return null;
+    return snap;
+  });
+
+  const [file, setFile] = useState<AudioFileMetadata | null>(() =>
+    initialSnap
+      ? {
+          uri: initialSnap.uri,
+          displayName: initialSnap.fileName,
+          sizeBytes: initialSnap.sizeBytes,
+          durationSeconds: initialSnap.totalSeconds,
+          mimeType: '',
+        }
+      : null
+  );
   const [selectedEngine, setSelectedEngine] = useState<string>(() =>
-    settings.fileEngine !== 'auto' ? settings.fileEngine : settings.activeEngine
+    initialSnap?.engineUsed
+      ? initialSnap.engineUsed
+      : settings.fileEngine !== 'auto'
+        ? settings.fileEngine
+        : settings.activeEngine
   );
   const [selectedLang, setSelectedLang] = useState<string>(settings.activeLanguage);
   const [selectedPack, setSelectedPack] = useState<string>(settings.activePackFile);
-  const [progress, setProgress] = useState<FileTranscriptionProgressEvent | null>(null);
+  const [progress, setProgress] = useState<ProgressSummary | null>(() =>
+    initialSnap
+      ? {
+          state: initialSnap.state,
+          fileName: initialSnap.fileName,
+          progress: initialSnap.progress,
+          decodedSeconds: initialSnap.decodedSeconds,
+          totalSeconds: initialSnap.totalSeconds,
+          etaSeconds: initialSnap.etaSeconds,
+          speedX: initialSnap.speedX,
+          wordsPerSecond: initialSnap.wordsPerSecond,
+          wordCount: initialSnap.wordCount,
+          detectedLanguage: initialSnap.detectedLanguage,
+          engineUsed: initialSnap.engineUsed,
+          error: initialSnap.error,
+        }
+      : null
+  );
+  const [segments, setSegments] = useState<FileTranscriptSegment[]>(
+    () => initialSnap?.segments ?? []
+  );
   const [showTimestamps, setShowTimestamps] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() =>
+    initialSnap?.state === 'error' && initialSnap.error ? initialSnap.error : null
+  );
 
   const isRunning = progress?.state === 'running';
 
-  const installedEngines = useMemo(() => {
-    return ALL_ASR_MODELS.filter(
-      (m) => m.backend === 'tinyasr' || installedSherpaIds.includes(m.id)
-    );
-  }, [installedSherpaIds]);
+  const installedEngines = useMemo(
+    () =>
+      ALL_ASR_MODELS.filter(
+        (m) => m.backend === 'tinyasr' || installedSherpaIds.includes(m.id)
+      ),
+    [installedSherpaIds]
+  );
 
   const installedLanguages = useMemo(
     () => languages.filter((l) => installedFiles.includes(l.packFile)),
@@ -65,7 +131,23 @@ export default function TranscribeScreen() {
     const sub = addTinyAsrListener<FileTranscriptionProgressEvent>(
       'onFileTranscriptionProgress',
       (event) => {
-        setProgress(event);
+        setProgress({
+          state: event.state,
+          fileName: event.fileName,
+          progress: event.progress,
+          decodedSeconds: event.decodedSeconds,
+          totalSeconds: event.totalSeconds,
+          etaSeconds: event.etaSeconds,
+          speedX: event.speedX,
+          wordsPerSecond: event.wordsPerSecond,
+          wordCount: event.wordCount,
+          detectedLanguage: event.detectedLanguage,
+          engineUsed: event.engineUsed,
+          error: event.error,
+        });
+        if (event.newSegments.length > 0) {
+          setSegments((prev) => [...prev, ...event.newSegments]);
+        }
         if (event.state === 'error' && event.error) {
           setError(event.error);
         }
@@ -74,16 +156,32 @@ export default function TranscribeScreen() {
     return () => sub.remove();
   }, []);
 
-  // Auto-load audio file shared from WhatsApp, Telegram, Voice Recorder, or Files
+  // Auto-load audio file shared from WhatsApp, Telegram, Voice Recorder, or Files (unless another job is running)
   useEffect(() => {
     if (!sharedUri || !isNativeModuleAvailable) return;
     let active = true;
+    const snap = getNativeModule().getFileTranscriptionState();
+    if (snap && snap.state === 'running' && snap.uri !== sharedUri) {
+      Promise.resolve().then(() => {
+        if (active) {
+          setError(
+            'Another audio file is currently transcribing. Wait for it to finish or cancel it first.'
+          );
+        }
+      });
+      return () => {
+        active = false;
+      };
+    }
+    if (snap && snap.uri === sharedUri) return;
+
     getNativeModule()
       .inspectAudioFile(sharedUri)
       .then((meta) => {
         if (active) {
           setFile(meta);
           setProgress(null);
+          setSegments([]);
           setError(null);
         }
       })
@@ -101,17 +199,22 @@ export default function TranscribeScreen() {
     try {
       const picked = await getNativeModule().pickAudioFile();
       if (picked) {
+        getNativeModule().clearFileTranscriptionState();
         setFile(picked);
         setProgress(null);
+        setSegments([]);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not pick audio file.');
     }
   }, []);
 
-  const startTranscription = useCallback(() => {
+  const startTranscription = useCallback(async () => {
     if (!file || !isNativeModuleAvailable) return;
     setError(null);
+    // Ask for Android 13+ notification permission once so background progress & Cancel show up
+    await requestNotifications();
+    setSegments([]);
     setProgress({
       state: 'running',
       fileName: file.displayName,
@@ -124,9 +227,7 @@ export default function TranscribeScreen() {
       wordCount: 0,
       detectedLanguage: '',
       engineUsed: selectedEngine,
-      fullText: '',
       error: '',
-      segments: [],
     });
     try {
       getNativeModule().startFileTranscription(
@@ -146,19 +247,23 @@ export default function TranscribeScreen() {
     getNativeModule().cancelFileTranscription();
   }, []);
 
-  const transcriptText = useMemo(() => {
-    if (!progress) return '';
-    if (showTimestamps && progress.segments.length > 0) {
-      return formatSegmentsWithTimestamps(progress.segments);
-    }
-    return progress.fullText;
-  }, [progress, showTimestamps]);
+  const buildExportText = useCallback(
+    () => (showTimestamps ? formatSegmentsWithTimestamps(segments) : joinSegmentsAsText(segments)),
+    [segments, showTimestamps]
+  );
 
-  const hasTranscript = transcriptText.trim().length > 0;
+  const hasTranscript = segments.length > 0;
   const activeModelMeta = findAsrModel(progress?.engineUsed || selectedEngine);
 
-  return (
-    <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 28 }]}>
+  const renderSegment = useCallback(
+    ({ item }: { item: FileTranscriptSegment }) => (
+      <SegmentRow segment={item} showTimestamp={showTimestamps} />
+    ),
+    [showTimestamps]
+  );
+
+  const header = (
+    <View style={styles.headerStack}>
       <View style={styles.card}>
         <View style={styles.fileRow}>
           <View style={styles.fileIcon}>
@@ -260,7 +365,7 @@ export default function TranscribeScreen() {
                   ? 'Finished'
                   : progress.state === 'cancelled'
                     ? 'Cancelled'
-                    : 'Error'}
+                    : 'Stopped with error'}
             </Text>
             {progress.detectedLanguage ? (
               <Text style={styles.langPill}>{languageLabel(progress.detectedLanguage)}</Text>
@@ -306,55 +411,83 @@ export default function TranscribeScreen() {
       {error ? <Text style={styles.error}>{error}</Text> : null}
 
       {hasTranscript ? (
-        <View style={styles.card}>
-          <View style={styles.rowHeader}>
-            <Text style={styles.sectionLabel}>Transcript</Text>
-            {progress && progress.segments.length > 0 ? (
-              <Pressable onPress={() => setShowTimestamps((v) => !v)}>
-                <Text style={styles.link}>
-                  {showTimestamps ? 'Hide timestamps' : 'Show timestamps'}
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
-
-          <Text selectable style={styles.transcript}>
-            {transcriptText}
-          </Text>
-
-          <View style={styles.exportRow}>
-            <ActionPill
-              icon={copied ? 'checkmark' : 'copy-outline'}
-              label={copied ? 'Copied' : 'Copy'}
-              onPress={() => {
-                getNativeModule().copyToClipboard(transcriptText);
-                setCopied(true);
-              }}
-            />
-            <ActionPill
-              icon="share-outline"
-              label="Share"
-              onPress={() => Share.share({ message: transcriptText })}
-            />
-            {progress && progress.segments.length > 0 ? (
-              <ActionPill
-                icon="subtitles-outline"
-                fallbackIcon="code-slash-outline"
-                label="Share SRT"
-                onPress={() =>
-                  Share.share({
-                    title: `${file?.displayName ?? 'transcript'}.srt`,
-                    message: formatSegmentsAsSrt(progress.segments),
-                  })
-                }
-              />
-            ) : null}
-          </View>
+        <View style={styles.transcriptHeader}>
+          <Text style={styles.sectionLabel}>Transcript ({segments.length} segments)</Text>
+          <Pressable onPress={() => setShowTimestamps((v) => !v)}>
+            <Text style={styles.link}>
+              {showTimestamps ? 'Hide timestamps' : 'Show timestamps'}
+            </Text>
+          </Pressable>
         </View>
       ) : null}
-    </ScrollView>
+    </View>
+  );
+
+  const footer = hasTranscript ? (
+    <View style={styles.exportCard}>
+      <View style={styles.exportRow}>
+        <ActionPill
+          icon={copied ? 'checkmark' : 'copy-outline'}
+          label={copied ? 'Copied' : 'Copy'}
+          onPress={() => {
+            getNativeModule().copyToClipboard(buildExportText());
+            setCopied(true);
+          }}
+        />
+        <ActionPill
+          icon="share-outline"
+          label="Share"
+          onPress={() => Share.share({ message: buildExportText() })}
+        />
+        <ActionPill
+          icon="code-slash-outline"
+          label="Share SRT"
+          onPress={() =>
+            Share.share({
+              title: `${file?.displayName ?? 'transcript'}.srt`,
+              message: formatSegmentsAsSrt(segments),
+            })
+          }
+        />
+      </View>
+    </View>
+  ) : undefined;
+
+  return (
+    <FlatList
+      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 28 }]}
+      data={segments}
+      initialNumToRender={20}
+      keyExtractor={(item, idx) => `${idx}-${item.start.toFixed(2)}`}
+      ListFooterComponent={footer}
+      ListHeaderComponent={header}
+      maxToRenderPerBatch={20}
+      removeClippedSubviews
+      renderItem={renderSegment}
+      windowSize={7}
+    />
   );
 }
+
+const SegmentRow = memo(function SegmentRow({
+  segment,
+  showTimestamp,
+}: {
+  segment: FileTranscriptSegment;
+  showTimestamp: boolean;
+}) {
+  const styles = useStyles();
+  return (
+    <View style={styles.segmentItem}>
+      {showTimestamp ? (
+        <Text style={styles.segmentTime}>[{formatDuration(segment.start)}]</Text>
+      ) : null}
+      <Text selectable style={styles.transcript}>
+        {segment.text}
+      </Text>
+    </View>
+  );
+});
 
 function Stat({ label, value }: { label: string; value: string }) {
   const styles = useStyles();
@@ -368,18 +501,15 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 function ActionPill({
   icon,
-  fallbackIcon,
   label,
   onPress,
 }: {
-  icon: string;
-  fallbackIcon?: IconName;
+  icon: IconName;
   label: string;
   onPress: () => void;
 }) {
   const { colors } = useTheme();
   const styles = useStyles();
-  const resolvedIcon = (fallbackIcon ?? icon) as IconName;
   return (
     <Pressable
       accessibilityRole="button"
@@ -387,7 +517,7 @@ function ActionPill({
       onPress={onPress}
       style={styles.actionPill}
     >
-      <Icon name={resolvedIcon} size={17} color={colors.text} />
+      <Icon name={icon} size={17} color={colors.text} />
       <Text style={styles.actionText}>{label}</Text>
     </Pressable>
   );
@@ -395,7 +525,8 @@ function ActionPill({
 
 const useStyles = makeStyles((c) => ({
   flex: { flex: 1 },
-  content: { padding: 16, gap: 16 },
+  content: { padding: 16 },
+  headerStack: { gap: 16, marginBottom: 4 },
   card: { backgroundColor: c.surface, borderRadius: 18, padding: 16, gap: 12 },
   fileRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   fileIcon: {
@@ -444,8 +575,34 @@ const useStyles = makeStyles((c) => ({
   statValue: { color: c.text, fontSize: 13, fontWeight: '600' },
   statLabel: { color: c.textMuted, fontSize: 11 },
   engineFoot: { color: c.textMuted, fontSize: 12 },
-  transcript: { color: c.text, fontSize: 17, lineHeight: 26 },
-  exportRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 4 },
+  transcriptHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: c.surface,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 8,
+  },
+  segmentItem: {
+    backgroundColor: c.surface,
+    paddingHorizontal: 16,
+    paddingVertical: 4,
+    gap: 2,
+  },
+  segmentTime: { color: c.textMuted, fontSize: 12, fontWeight: '500' },
+  transcript: { color: c.text, fontSize: 17, lineHeight: 25 },
+  exportCard: {
+    backgroundColor: c.surface,
+    borderBottomLeftRadius: 18,
+    borderBottomRightRadius: 18,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 16,
+  },
+  exportRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   actionPill: {
     height: 40,
     paddingHorizontal: 14,

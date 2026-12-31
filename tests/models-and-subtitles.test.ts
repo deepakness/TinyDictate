@@ -17,6 +17,7 @@ import {
   formatSegmentsAsSrt,
   formatSegmentsWithTimestamps,
   formatSrtTimestamp,
+  joinSegmentsAsText,
 } from '../src/data/subtitles';
 
 test('extra Sherpa-ONNX catalog matches SherpaCatalogNative.kt', () => {
@@ -84,4 +85,5 @@ test('subtitle and telemetry formatters handle edge cases cleanly', () => {
     formatSegmentsWithTimestamps(segments),
     '[0:00] Hello world.\n[0:04] Second line.'
   );
+  assert.equal(joinSegmentsAsText(segments), 'Hello world. Second line.');
 });

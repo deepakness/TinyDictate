@@ -269,10 +269,19 @@ function ChooseModel({ onNext }: StepProps) {
   const options = useMemo(() => filterModelsByLanguage(filterCode), [filterCode]);
   const pickedModel = options.find((m) => m.id === pickedId) ?? TINYASR_MODEL;
 
+  const selectFilter = (code: string) => {
+    setFilterCode(code);
+    const nextOptions = filterModelsByLanguage(code);
+    if (!nextOptions.some((m) => m.id === pickedId)) {
+      setPickedId(TINYASR_MODEL.id);
+    }
+  };
+
   const confirm = async () => {
-    await selectEngine(pickedId);
-    if (pickedId !== TINYASR_MODEL.id && !installedSherpaIds.includes(pickedId)) {
-      downloadSherpaModel(pickedId);
+    const targetId = pickedModel.id;
+    await selectEngine(targetId);
+    if (targetId !== TINYASR_MODEL.id && !installedSherpaIds.includes(targetId)) {
+      downloadSherpaModel(targetId);
     }
     onNext();
   };
@@ -288,7 +297,7 @@ function ChooseModel({ onNext }: StepProps) {
             return (
               <Pressable
                 key={chip.code}
-                onPress={() => setFilterCode(chip.code)}
+                onPress={() => selectFilter(chip.code)}
                 style={[styles.filterChip, active && styles.filterChipActive]}
               >
                 <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>

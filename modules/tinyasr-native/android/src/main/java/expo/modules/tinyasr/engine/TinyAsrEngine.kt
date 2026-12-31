@@ -101,8 +101,10 @@ class TinyAsrEngine private constructor(context: Context) {
     val candidateCsv: String,
     val settings: DictationSettings,
     var armedAfterPause: Boolean = false,
+    var speechStartedInSegment: Boolean = false,
     val segmentChunks: ArrayList<FloatArray> = ArrayList(),
-    var checkedChunksCount: Int = 0
+    var chunksSinceSpeechStart: Int = 0,
+    var lastCheckedAtChunks: Int = 0
   )
 
   /** Active Sherpa-ONNX VAD-segmented live dictation session. */
@@ -112,7 +114,8 @@ class TinyAsrEngine private constructor(context: Context) {
     val vad: Vad,
     val pendingPcm: ArrayList<Float> = ArrayList(SherpaOnnxBackend.VAD_WINDOW_SIZE * 4),
     var sawSpeechInCurrentTurn: Boolean = false,
-    var silentChunksSinceSpeech: Int = 0
+    var silentChunksSinceSpeech: Int = 0,
+    var autoStopScheduledForSilence: Boolean = false
   )
 
   private var autoDetectState: AutoDetectState? = null
@@ -120,7 +123,10 @@ class TinyAsrEngine private constructor(context: Context) {
   private var sherpaLiveState: SherpaLiveState? = null
 
   private val listening = AtomicBoolean(false)
-  private val audioQueue = ArrayBlockingQueue<FloatArray>(40) // up to ~4s buffer
+  private val fileBusy = AtomicBoolean(false)
+  // 600 chunks = 60 seconds of 100ms audio so slower Sherpa models (Whisper Small/Turbo, Parakeet)
+  // never drop mid-dictation speech while decoding a 15s segment.
+  private val audioQueue = ArrayBlockingQueue<FloatArray>(600)
   private var audioCapture: AudioCapture? = null
 
   private val idleUnloadRunnable = Runnable {
@@ -167,6 +173,12 @@ class TinyAsrEngine private constructor(context: Context) {
   }
 
   fun isLiveListening(): Boolean = listening.get()
+
+  internal fun setFileBusy(busy: Boolean) {
+    fileBusy.set(busy)
+  }
+
+  fun isFileTranscribing(): Boolean = fileBusy.get()
 
   fun getInfo(): EngineInfo {
     val result = AtomicReference<EngineInfo>()
@@ -252,9 +264,22 @@ class TinyAsrEngine private constructor(context: Context) {
     autoStopGraceMsOverride: Long? = null,
     engineOverride: String? = null
   ) {
+    // Fail fast before posting to engineThread so the voice keyboard never gets stuck on
+    // "preparing" while a long audio file transcription occupies the engine thread.
+    if (fileBusy.get()) {
+      listener.onError("An audio file is being transcribed. Wait for it to finish or cancel it in TinyDictate.")
+      listener.onStatusChanged("idle", null)
+      return
+    }
+
     stopAudioCapture()
 
     engineHandler.post {
+      if (fileBusy.get()) {
+        listener.onError("An audio file is being transcribed. Wait for it to finish or cancel it in TinyDictate.")
+        listener.onStatusChanged("idle", null)
+        return@post
+      }
       engineHandler.removeCallbacks(idleUnloadRunnable)
       engineHandler.removeCallbacks(autoStopRunnable)
       autoDetectState = null
@@ -276,7 +301,13 @@ class TinyAsrEngine private constructor(context: Context) {
 
       try {
         val sherpaSpec = SherpaCatalogNative.find(requestedEngine)
-        if (sherpaSpec != null && modelManager.hasSherpaModel(sherpaSpec.id)) {
+        val preferredCodes = settings.preferredLanguages.mapNotNull { key ->
+          key.substringAfter(':', "").trim().takeIf { it.isNotEmpty() }
+        }
+        if (sherpaSpec != null &&
+          modelManager.hasSherpaModel(sherpaSpec.id) &&
+          SherpaCatalogNative.supportsRequest(sherpaSpec, requestedLang, preferredCodes)
+        ) {
           startSherpaLiveSessionLocked(listener, sherpaSpec, requestedLang)
           return@post
         }
@@ -427,7 +458,8 @@ class TinyAsrEngine private constructor(context: Context) {
       onChunk = { pcm, rms ->
         if (!listening.get()) return@AudioCapture
         listener.onAudioLevel(rms)
-        if (rms > SPEECH_RMS_THRESHOLD) {
+        // For TinyASR, cancel post-EOU stop on speech energy; for Sherpa, real Silero VAD handles it.
+        if (sherpaLiveState == null && rms > SPEECH_RMS_THRESHOLD) {
           engineHandler.removeCallbacks(autoStopRunnable)
         }
         if (!audioQueue.offer(pcm)) {
@@ -451,8 +483,9 @@ class TinyAsrEngine private constructor(context: Context) {
   }
 
   fun stopDictation(reason: String = "user_stop") {
-    listening.set(false)
+    val wasListening = listening.getAndSet(false)
     stopAudioCapture()
+    if (!wasListening && fileBusy.get()) return
     engineHandler.post {
       engineHandler.removeCallbacks(autoStopRunnable)
       val pendingAuto = autoDetectState
@@ -498,8 +531,9 @@ class TinyAsrEngine private constructor(context: Context) {
   }
 
   fun cancelDictation() {
-    listening.set(false)
+    val wasListening = listening.getAndSet(false)
     stopAudioCapture()
+    if (!wasListening && fileBusy.get()) return
     engineHandler.post {
       engineHandler.removeCallbacks(autoStopRunnable)
       autoDetectState = null
@@ -669,6 +703,7 @@ class TinyAsrEngine private constructor(context: Context) {
       if (state.vad.isSpeechDetected()) {
         state.sawSpeechInCurrentTurn = true
         state.silentChunksSinceSpeech = 0
+        state.autoStopScheduledForSilence = false
         engineHandler.removeCallbacks(autoStopRunnable)
       } else if (state.sawSpeechInCurrentTurn) {
         state.silentChunksSinceSpeech++
@@ -681,9 +716,13 @@ class TinyAsrEngine private constructor(context: Context) {
       }
     }
 
+    // Schedule auto-stop at most once per silence period (decodeSherpaSegmentLocked already
+    // schedules it when a segment completes; this covers speech followed by quiet without a new segment).
     if (allowAutoStop && autoStopEnabled && speechSeenInSession &&
-      state.silentChunksSinceSpeech >= 60 // ~1.9s of post-speech silence (32ms per 512-sample window)
+      !state.autoStopScheduledForSilence &&
+      state.silentChunksSinceSpeech >= 20
     ) {
+      state.autoStopScheduledForSilence = true
       engineHandler.removeCallbacks(autoStopRunnable)
       engineHandler.postDelayed(autoStopRunnable, autoStopGraceMs)
     }
@@ -700,6 +739,7 @@ class TinyAsrEngine private constructor(context: Context) {
       val delta = assembler.appendExternalText(out.text)
       activeListener?.onDelta(delta)
       if (allowAutoStop && autoStopEnabled) {
+        sherpaLiveState?.autoStopScheduledForSilence = true
         engineHandler.removeCallbacks(autoStopRunnable)
         engineHandler.postDelayed(autoStopRunnable, autoStopGraceMs)
       }
@@ -816,15 +856,29 @@ class TinyAsrEngine private constructor(context: Context) {
   }
 
   private fun pushChunkToTinySessionLocked(chunk: FloatArray, allowAutoStop: Boolean) {
-    // Track rolling new-sentence PCM after a pause for between-sentence language switching
+    // Track rolling new-sentence PCM after a pause for between-sentence language switching.
+    // Start counting only once speech begins after the pause so long pauses never exhaust checks.
     val mid = midSwitchState
     if (mid != null && mid.armedAfterPause) {
-      mid.segmentChunks.add(chunk)
-      if (mid.segmentChunks.size > MID_MAX_SEGMENT_CHUNKS) {
-        mid.segmentChunks.removeAt(0)
-      }
-      if (maybeSwitchLanguageBetweenSentencesLocked(mid, allowAutoStop)) {
-        return
+      if (!mid.speechStartedInSegment) {
+        mid.segmentChunks.add(chunk)
+        if (mid.segmentChunks.size > AUTO_PREROLL_CHUNKS) {
+          mid.segmentChunks.removeAt(0)
+        }
+        if (computeRms(chunk) > SPEECH_RMS_THRESHOLD) {
+          mid.speechStartedInSegment = true
+          mid.chunksSinceSpeechStart = 1
+          mid.lastCheckedAtChunks = 0
+        }
+      } else {
+        mid.segmentChunks.add(chunk)
+        if (mid.segmentChunks.size > MID_MAX_SEGMENT_CHUNKS) {
+          mid.segmentChunks.removeAt(0)
+        }
+        mid.chunksSinceSpeechStart++
+        if (maybeSwitchLanguageBetweenSentencesLocked(mid)) {
+          return
+        }
       }
     }
 
@@ -843,8 +897,10 @@ class TinyAsrEngine private constructor(context: Context) {
         // Sentence ended -> arm mid-dictation LID for the *next* sentence if user keeps speaking
         midSwitchState?.let {
           it.armedAfterPause = true
+          it.speechStartedInSegment = false
           it.segmentChunks.clear()
-          it.checkedChunksCount = 0
+          it.chunksSinceSpeechStart = 0
+          it.lastCheckedAtChunks = 0
         }
         if (allowAutoStop && autoStopEnabled && speechSeenInSession) {
           Log.i(
@@ -863,15 +919,12 @@ class TinyAsrEngine private constructor(context: Context) {
    * candidate language. If so, seamlessly starts a continuation session in the new language
    * without touching any previously committed sentences.
    */
-  private fun maybeSwitchLanguageBetweenSentencesLocked(
-    mid: MidSwitchState,
-    allowAutoStop: Boolean
-  ): Boolean {
+  private fun maybeSwitchLanguageBetweenSentencesLocked(mid: MidSwitchState): Boolean {
     val current = activeSessionChoice ?: return false
     if (lidPtr == 0L) return false
-    if (mid.segmentChunks.size < MID_CHECK_MIN_CHUNKS) return false
-    if (mid.segmentChunks.size - mid.checkedChunksCount < MID_RECHECK_STEP_CHUNKS) return false
-    mid.checkedChunksCount = mid.segmentChunks.size
+    if (mid.chunksSinceSpeechStart < MID_CHECK_MIN_CHUNKS) return false
+    if (mid.chunksSinceSpeechStart - mid.lastCheckedAtChunks < MID_RECHECK_STEP_CHUNKS) return false
+    mid.lastCheckedAtChunks = mid.chunksSinceSpeechStart
 
     val flat = flattenChunks(mid.segmentChunks)
     val speechSamples = TinyAsrNative.nativeLidSpeechSamples(lidPtr, flat, flat.size)
@@ -885,7 +938,10 @@ class TinyAsrEngine private constructor(context: Context) {
       // Confirmed same language or not confident enough; stop checking until the next pause/EOU
       if (speechSamples >= AutoDetectPolicy.MID_SWITCH_MIN_SPEECH_SAMPLES + 16_000) {
         mid.armedAfterPause = false
+        mid.speechStartedInSegment = false
         mid.segmentChunks.clear()
+        mid.chunksSinceSpeechStart = 0
+        mid.lastCheckedAtChunks = 0
       }
       return false
     }
@@ -894,32 +950,60 @@ class TinyAsrEngine private constructor(context: Context) {
       TAG,
       "Mid-dictation language switch: ${current.code} -> ${switchTo.code} (p=${pred?.probability})"
     )
-    DictationSettings.update(appContext, mapOf("lastDetectedLanguage" to switchTo.code))
 
     val replayChunks = ArrayList(mid.segmentChunks)
     val oldPtr = sessionPtr
-    sessionPtr = 0L
-    if (oldPtr != 0L) {
-      TinyAsrNative.nativeSessionFree(oldPtr)
-    }
 
-    // Keep all previously committed sentences; clear only pending partial from the wrong language
-    assembler.clearPendingPartials()
-    openTinySessionLocked(switchTo, mid.settings, mid.candidates)
-    midSwitchState?.armedAfterPause = false
-    activeListener?.onStatusChanged("listening", activeSessionChoice?.code ?: switchTo.code)
-
-    // Replay the buffered new sentence through the newly selected language session
-    for (c in replayChunks) {
-      if (sessionPtr == 0L) break
-      val json = TinyAsrNative.nativeSessionPush(sessionPtr, c, c.size)
-      if (json.isNotEmpty() && json != "[]") {
-        val delta = assembler.applyEventsJson(json)
-        if (assembler.hasAnyWords()) speechSeenInSession = true
-        activeListener?.onDelta(delta)
+    // Open the new session BEFORE freeing the old one so a damaged/missing pack never crashes
+    // the engine thread or leaves the session pointer dangling.
+    try {
+      sherpaBackend.unloadRecognizerOnly()
+      if (!tinyPackCache.containsKey(switchTo.packFile)) {
+        activeListener?.onStatusChanged("loading", "Loading ${switchTo.label}…")
       }
+      val pack = ensureTinyPackLoadedLocked(switchTo.packFile, mid.settings.enableParagraphs)
+      val resolvedLang = resolveLanguageForPack(pack, switchTo.code)
+        ?: throw IllegalStateException("Language '${switchTo.code}' is not in ${switchTo.packFile}")
+
+      val newPtr = TinyAsrNative.nativeSessionNew(pack.ptr, resolvedLang, mid.settings.beamWidth, false)
+      if (newPtr == 0L) {
+        throw IllegalStateException("Failed to create TinyASR session for '$resolvedLang'")
+      }
+      applyCustomWordsToSessionLocked(newPtr, mid.settings.customWords)
+
+      // Commit the swap only after the new session is ready
+      sessionPtr = newPtr
+      if (oldPtr != 0L) {
+        TinyAsrNative.nativeSessionFree(oldPtr)
+      }
+      DictationSettings.update(appContext, mapOf("lastDetectedLanguage" to switchTo.code))
+      activeSessionChoice = LanguageChoice(switchTo.packFile, resolvedLang, ModelCatalogNative.labelFor(resolvedLang))
+
+      // Freeze all previously committed sentences so later `replace` events from tinypar never
+      // delete pre-switch speech, and clear only pending partials from the old language.
+      assembler.freezeCommittedSegment()
+      mid.armedAfterPause = false
+      mid.speechStartedInSegment = false
+      mid.segmentChunks.clear()
+      mid.chunksSinceSpeechStart = 0
+      mid.lastCheckedAtChunks = 0
+      activeListener?.onStatusChanged("listening", resolvedLang)
+
+      for (c in replayChunks) {
+        if (sessionPtr == 0L) break
+        val json = TinyAsrNative.nativeSessionPush(sessionPtr, c, c.size)
+        if (json.isNotEmpty() && json != "[]") {
+          val delta = assembler.applyEventsJson(json)
+          if (assembler.hasAnyWords()) speechSeenInSession = true
+          activeListener?.onDelta(delta)
+        }
+      }
+      return true
+    } catch (t: Throwable) {
+      Log.e(TAG, "Mid-dictation language switch failed", t)
+      activeListener?.let { failLocked(it, t.message ?: "Failed to switch dictation language") }
+      return true
     }
-    return true
   }
 
   private fun failLocked(listener: DictationListener, message: String) {

@@ -258,6 +258,16 @@ class TinyAsrExpoModule : Module() {
       }
     }
 
+    AsyncFunction("getPartialSherpaModels") {
+      engine.modelManager.listPartialSherpaModels().map {
+        mapOf(
+          "fileName" to it.fileName,
+          "sizeBytes" to it.sizeBytes,
+          "path" to it.path
+        )
+      }
+    }
+
     AsyncFunction("downloadModel") { fileName: String, url: String, expectedBytes: Double, promise: Promise ->
       val mgr = engine.modelManager
       downloadExecutor.execute {
@@ -479,6 +489,38 @@ class TinyAsrExpoModule : Module() {
       null
     }
 
+    Function("getFileTranscriptionState") {
+      val snap = fileTranscriber.getLatestSnapshot() ?: return@Function null
+      mapOf(
+        "state" to snap.state,
+        "uri" to snap.uri,
+        "fileName" to snap.fileName,
+        "sizeBytes" to snap.sizeBytes,
+        "progress" to snap.progress,
+        "decodedSeconds" to snap.decodedSeconds,
+        "totalSeconds" to snap.totalSeconds,
+        "etaSeconds" to snap.etaSeconds,
+        "speedX" to snap.speedX,
+        "wordsPerSecond" to snap.wordsPerSecond,
+        "wordCount" to snap.wordCount,
+        "detectedLanguage" to snap.detectedLanguage,
+        "engineUsed" to snap.engineUsed,
+        "error" to (snap.error ?: ""),
+        "segments" to snap.segments.map { seg ->
+          mapOf(
+            "start" to seg.start,
+            "end" to seg.end,
+            "text" to seg.text,
+            "language" to seg.language
+          )
+        }
+      )
+    }
+
+    Function("clearFileTranscriptionState") {
+      fileTranscriber.clearLatestSnapshot()
+    }
+
     Function("startFileTranscription") { uriString: String, engineId: String?, language: String?, packFile: String? ->
       fileTranscriber.start(
         uriString = uriString,
@@ -491,7 +533,9 @@ class TinyAsrExpoModule : Module() {
               "onFileTranscriptionProgress",
               mapOf(
                 "state" to update.state,
+                "uri" to update.uri,
                 "fileName" to update.fileName,
+                "sizeBytes" to update.sizeBytes,
                 "progress" to update.progress,
                 "decodedSeconds" to update.decodedSeconds,
                 "totalSeconds" to update.totalSeconds,
@@ -501,9 +545,9 @@ class TinyAsrExpoModule : Module() {
                 "wordCount" to update.wordCount,
                 "detectedLanguage" to update.detectedLanguage,
                 "engineUsed" to update.engineUsed,
-                "fullText" to update.fullText,
+                "totalSegments" to update.totalSegments,
                 "error" to (update.error ?: ""),
-                "segments" to update.segments.map { seg ->
+                "newSegments" to update.newSegments.map { seg ->
                   mapOf(
                     "start" to seg.start,
                     "end" to seg.end,

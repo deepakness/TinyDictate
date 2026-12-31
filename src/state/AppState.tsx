@@ -85,6 +85,7 @@ interface AppStateValue {
   installedFiles: string[];
   installedSherpaModels: InstalledModel[];
   installedSherpaIds: string[];
+  partialSherpaModels: InstalledModel[];
   sherpaDownloads: Record<string, SherpaDownloadState>;
   /** At least one language or Sherpa model can be dictated right now. */
   canDictate: boolean;
@@ -122,6 +123,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [setup, setSetup] = useState<SetupStatus | null>(null);
   const [models, setModels] = useState<InstalledModel[]>([]);
   const [installedSherpaModels, setInstalledSherpaModels] = useState<InstalledModel[]>([]);
+  const [partialSherpaModels, setPartialSherpaModels] = useState<InstalledModel[]>([]);
   const [sherpaDownloads, setSherpaDownloads] = useState<Record<string, SherpaDownloadState>>({});
   const [downloads, setDownloads] = useState<Download[]>([]);
   const [finishedBytes, setFinishedBytes] = useState(0);
@@ -131,16 +133,18 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     if (isNativeModuleAvailable) {
       const native = getNativeModule();
       try {
-        const [nextSetup, nextModels, nextSherpa, nextSettings, info] = await Promise.all([
+        const [nextSetup, nextModels, nextSherpa, nextPartial, nextSettings, info] = await Promise.all([
           native.getSetupStatus(),
           native.getInstalledModels(),
           native.getInstalledSherpaModels(),
+          native.getPartialSherpaModels(),
           native.getSettings(),
           native.getEngineInfo(),
         ]);
         setSetup(keepIfSame<SetupStatus | null>(nextSetup));
         setModels(keepIfSame(nextModels));
         setInstalledSherpaModels(keepIfSame(nextSherpa));
+        setPartialSherpaModels(keepIfSame(nextPartial));
         setSettings(keepIfSame(nextSettings));
         if (info.deviceRamGb > 0) setDeviceRamGb(info.deviceRamGb);
       } catch (error) {
@@ -165,10 +169,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         checkSharedAudio();
       }
     });
-    const shareSub = addTinyAsrListener<SharedAudioEvent>('onSharedAudioReceived', ({ uri }) => {
-      if (uri) {
-        router.push({ pathname: '/transcribe', params: { uri } });
-      }
+    const shareSub = addTinyAsrListener<SharedAudioEvent>('onSharedAudioReceived', () => {
+      checkSharedAudio();
     });
 
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial load from native storage
@@ -352,7 +354,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const selectEngine = useCallback(
     async (engineId: string) => {
-      await updateSettings({ activeEngine: engineId });
+      await updateSettings({ activeEngine: engineId, fileEngine: 'auto' });
     },
     [updateSettings]
   );
@@ -401,20 +403,25 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             },
           }));
         }
+        await refresh();
       }
     },
     [ensureVadDownloaded, refresh]
   );
 
-  const cancelSherpaDownload = useCallback((modelId: string) => {
-    if (!isNativeModuleAvailable) return;
-    getNativeModule().cancelSherpaDownload(modelId);
-    setSherpaDownloads((prev) => {
-      const next = { ...prev };
-      delete next[modelId];
-      return next;
-    });
-  }, []);
+  const cancelSherpaDownload = useCallback(
+    (modelId: string) => {
+      if (!isNativeModuleAvailable) return;
+      getNativeModule().cancelSherpaDownload(modelId);
+      setSherpaDownloads((prev) => {
+        const next = { ...prev };
+        delete next[modelId];
+        return next;
+      });
+      refresh();
+    },
+    [refresh]
+  );
 
   const deleteSherpaModel = useCallback(
     async (modelId: string) => {
@@ -452,6 +459,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       installedFiles,
       installedSherpaModels,
       installedSherpaIds,
+      partialSherpaModels,
       sherpaDownloads,
       canDictate:
         installedFiles.includes(VAD_FILE) &&
@@ -481,6 +489,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       installedFiles,
       installedSherpaModels,
       installedSherpaIds,
+      partialSherpaModels,
       sherpaDownloads,
       hasActiveSherpa,
       downloads,

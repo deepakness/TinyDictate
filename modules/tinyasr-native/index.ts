@@ -118,7 +118,9 @@ export interface FileTranscriptSegment {
 
 export interface FileTranscriptionProgressEvent {
   state: 'running' | 'done' | 'cancelled' | 'error';
+  uri: string;
   fileName: string;
+  sizeBytes: number;
   progress: number;
   decodedSeconds: number;
   totalSeconds: number;
@@ -128,7 +130,25 @@ export interface FileTranscriptionProgressEvent {
   wordCount: number;
   detectedLanguage: string;
   engineUsed: string;
-  fullText: string;
+  error: string;
+  totalSegments: number;
+  newSegments: FileTranscriptSegment[];
+}
+
+export interface FileTranscriptionSnapshot {
+  state: 'running' | 'done' | 'cancelled' | 'error';
+  uri: string;
+  fileName: string;
+  sizeBytes: number;
+  progress: number;
+  decodedSeconds: number;
+  totalSeconds: number;
+  etaSeconds: number;
+  speedX: number;
+  wordsPerSecond: number;
+  wordCount: number;
+  detectedLanguage: string;
+  engineUsed: string;
   error: string;
   segments: FileTranscriptSegment[];
 }
@@ -149,6 +169,7 @@ interface TinyAsrNativeModuleInterface {
   getDeviceLanguages(): string[];
   getInstalledModels(): Promise<InstalledModel[]>;
   getInstalledSherpaModels(): Promise<InstalledModel[]>;
+  getPartialSherpaModels(): Promise<InstalledModel[]>;
   downloadModel(fileName: string, url: string, expectedBytes: number): Promise<InstalledModel>;
   cancelDownload(fileName: string): boolean;
   deleteModel(fileName: string): Promise<boolean>;
@@ -165,6 +186,8 @@ interface TinyAsrNativeModuleInterface {
   pickAudioFile(): Promise<AudioFileMetadata | null>;
   inspectAudioFile(uri: string): Promise<AudioFileMetadata>;
   consumePendingSharedAudio(): string | null;
+  getFileTranscriptionState(): FileTranscriptionSnapshot | null;
+  clearFileTranscriptionState(): boolean;
   startFileTranscription(
     uri: string,
     engineId?: string | null,

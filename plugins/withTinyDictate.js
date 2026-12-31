@@ -28,6 +28,7 @@ function withTinyDictateManifest(config) {
       'android.permission.VIBRATE',
       'android.permission.FOREGROUND_SERVICE',
       'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+      'android.permission.POST_NOTIFICATIONS',
     ]) {
       if (!existingPerms.has(perm)) {
         AndroidConfig.Permissions.addPermission(manifest, perm);

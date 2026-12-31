@@ -199,7 +199,12 @@ class SherpaOnnxBackend(private val modelManager: ModelManager) {
         "zh", "en", "ja", "ko", "yue" -> base
         else -> ""
       }
-      SherpaModelKind.WHISPER -> if (isAuto) "" else base
+      SherpaModelKind.WHISPER -> if (isAuto) {
+        ""
+      } else {
+        // Sherpa-ONNX Whisper calls _Exit(-1) on unknown language tokens; never pass unsupported codes.
+        if (SherpaCatalogNative.whisperSupportedLanguages(spec.id).contains(base)) base else ""
+      }
       SherpaModelKind.CANARY -> when (base) {
         "en", "es", "de", "fr" -> base
         else -> "en"

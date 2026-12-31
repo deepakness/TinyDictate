@@ -2,7 +2,7 @@ import { getNativeModule } from '@native';
 import type { ThemeMode } from '@native';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Linking, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -35,7 +35,38 @@ export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const { settings, setup, languages, updateSettings } = useAppState();
   const [customWordsDraft, setCustomWordsDraft] = useState(settings.customWords);
+  const savedCustomWordsRef = useRef(settings.customWords);
+  const draftCustomWordsRef = useRef(customWordsDraft);
+  const updateSettingsRef = useRef(updateSettings);
   const activeModel = findAsrModel(settings.activeEngine);
+
+  useEffect(() => {
+    savedCustomWordsRef.current = settings.customWords;
+  }, [settings.customWords]);
+
+  useEffect(() => {
+    draftCustomWordsRef.current = customWordsDraft;
+    updateSettingsRef.current = updateSettings;
+  }, [customWordsDraft, updateSettings]);
+
+  // Debounced auto-save while typing so back gestures never lose unsaved custom words
+  useEffect(() => {
+    if (customWordsDraft === savedCustomWordsRef.current) return;
+    const timer = setTimeout(() => {
+      savedCustomWordsRef.current = customWordsDraft;
+      updateSettingsRef.current({ customWords: customWordsDraft });
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [customWordsDraft]);
+
+  // Flush any pending edit immediately on unmount (e.g. fast back swipe)
+  useEffect(() => {
+    return () => {
+      if (draftCustomWordsRef.current !== savedCustomWordsRef.current) {
+        updateSettingsRef.current({ customWords: draftCustomWordsRef.current });
+      }
+    };
+  }, []);
 
   return (
     <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}>
@@ -122,7 +153,8 @@ export default function SettingsScreen() {
             accessibilityLabel="Custom words"
             multiline
             onBlur={() => {
-              if (customWordsDraft !== settings.customWords) {
+              if (customWordsDraft !== savedCustomWordsRef.current) {
+                savedCustomWordsRef.current = customWordsDraft;
                 updateSettings({ customWords: customWordsDraft });
               }
             }}

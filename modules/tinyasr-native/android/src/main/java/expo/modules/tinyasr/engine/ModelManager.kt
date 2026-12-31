@@ -74,6 +74,21 @@ class ModelManager(context: Context) {
     return installed
   }
 
+  /** Lists Sherpa models with partial/incomplete files left on disk so the UI can offer Remove/Resume. */
+  fun listPartialSherpaModels(): List<InstalledModelInfo> {
+    val partial = mutableListOf<InstalledModelInfo>()
+    for (spec in SherpaCatalogNative.MODELS) {
+      if (hasSherpaModel(spec.id)) continue
+      val dir = getSherpaModelDir(spec.id)
+      if (!dir.isDirectory) continue
+      val files = dir.listFiles()?.filter { it.isFile && it.length() > 0L } ?: continue
+      if (files.isNotEmpty()) {
+        partial.add(InstalledModelInfo(spec.id, files.sumOf { it.length() }, dir.absolutePath))
+      }
+    }
+    return partial
+  }
+
   fun downloadSherpaModel(
     modelId: String,
     onProgress: (downloadedBytes: Long, totalBytes: Long, progress: Double) -> Unit
@@ -90,6 +105,7 @@ class ModelManager(context: Context) {
 
     val totalExpected = spec.totalBytes.coerceAtLeast(1L)
     var completedBytes = 0L
+    var activeTmp: File? = null
 
     try {
       for (fileSpec in spec.files) {
@@ -105,6 +121,7 @@ class ModelManager(context: Context) {
         }
         val tmp = File(dir, "${fileSpec.localName}.tmp")
         if (tmp.exists()) tmp.delete()
+        activeTmp = tmp
 
         val url = spec.fileUrl(fileSpec.remoteName)
         Log.i(TAG, "Downloading Sherpa file ${spec.id}/${fileSpec.localName} from $url")
@@ -120,6 +137,7 @@ class ModelManager(context: Context) {
           val pct = (agg.toDouble() / totalExpected.toDouble()).coerceIn(0.0, 0.99)
           onProgress(agg, totalExpected, pct)
         }
+        activeTmp = null
         completedBytes += fileSpec.bytes
       }
 
@@ -127,10 +145,13 @@ class ModelManager(context: Context) {
       onProgress(totalExpected, totalExpected, 1.0)
       return InstalledModelInfo(spec.id, finalSize, dir.absolutePath)
     } catch (cancelled: DownloadCancelledException) {
+      activeTmp?.delete()
       throw cancelled
     } catch (t: Throwable) {
+      activeTmp?.delete()
       throw IllegalStateException(userMessageFor(listOf(t)), t)
     } finally {
+      activeTmp?.delete()
       activeCancels.remove(key, cancelFlag)
     }
   }

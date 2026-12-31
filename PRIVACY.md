@@ -37,6 +37,7 @@ Links in Settings, such as this policy or the source code, open in your browser.
 - **Microphone:** to hear you while you dictate.
 - **Internet:** to download speech models.
 - **Vibration:** for feedback when you tap a key.
+- **Notifications (optional):** to show progress and a Cancel button while a long audio file is transcribing in the background.
 
 ## Deleting your data
 

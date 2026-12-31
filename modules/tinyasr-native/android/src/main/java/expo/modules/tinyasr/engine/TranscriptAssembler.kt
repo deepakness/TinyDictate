@@ -34,24 +34,46 @@ data class TranscriptDelta(
  * - `\n` and `\n\n` tokens from `tinypar` never get extra spaces before or after them.
  */
 class TranscriptAssembler {
+  /** Committed words from earlier sessions before a mid-dictation language switch; never cleared by `replace`. */
+  private val frozenCommittedWords = mutableListOf<AsrWord>()
   private val committedWords = mutableListOf<AsrWord>()
   private var openWords: List<AsrWord> = emptyList()
   private var tailWords: List<AsrWord> = emptyList()
 
   fun reset() {
+    frozenCommittedWords.clear()
     committedWords.clear()
     openWords = emptyList()
     tailWords = emptyList()
   }
 
   /**
-   * Preserves all previously committed sentences while dropping uncommitted partial words
-   * (used when mid-dictation auto-detect switches languages on a new sentence after a pause).
+   * Freezes all words committed so far into a base that later `replace` events (e.g. from `tinypar`
+   * on a new session after a mid-dictation language switch) will preserve, and drops uncommitted partials.
    */
-  fun clearPendingPartials() {
+  fun freezeCommittedSegment() {
+    if (committedWords.isNotEmpty()) {
+      frozenCommittedWords.addAll(committedWords)
+      committedWords.clear()
+    }
     openWords = emptyList()
     tailWords = emptyList()
   }
+
+  private fun allCommittedWords(): List<AsrWord> {
+    if (frozenCommittedWords.isEmpty()) return committedWords
+    if (committedWords.isEmpty()) return frozenCommittedWords
+    val merged = ArrayList<AsrWord>(frozenCommittedWords.size + committedWords.size)
+    merged.addAll(frozenCommittedWords)
+    merged.addAll(committedWords)
+    return merged
+  }
+
+  private fun lastCommittedWord(): AsrWord? =
+    committedWords.lastOrNull() ?: frozenCommittedWords.lastOrNull()
+
+  private fun hasCommittedWords(): Boolean =
+    committedWords.isNotEmpty() || frozenCommittedWords.isNotEmpty()
 
   /** Appends an external committed utterance (e.g. from Sherpa-ONNX) with proper spacing. */
   fun appendExternalText(rawText: String): TranscriptDelta {
@@ -66,8 +88,8 @@ class TranscriptAssembler {
         endOfTurnProbability = 0.0
       )
     }
-    val hadPrior = committedWords.isNotEmpty()
-    val prevEndsWithNewline = committedWords.lastOrNull()?.text?.endsWith("\n") == true
+    val hadPrior = hasCommittedWords()
+    val prevEndsWithNewline = lastCommittedWord()?.text?.endsWith("\n") == true
     val prefix = if (hadPrior && !prevEndsWithNewline) " " else ""
     committedWords.add(AsrWord(trimmed, 0.0, 0.0, join = false))
     openWords = emptyList()
@@ -83,9 +105,9 @@ class TranscriptAssembler {
   }
 
   fun hasAnyWords(): Boolean =
-    committedWords.isNotEmpty() || openWords.isNotEmpty() || tailWords.isNotEmpty()
+    hasCommittedWords() || openWords.isNotEmpty() || tailWords.isNotEmpty()
 
-  fun getCommittedText(): String = formatWords(committedWords)
+  fun getCommittedText(): String = formatWords(allCommittedWords())
 
   fun getPartialText(): String {
     val combined = openWords + tailWords
@@ -94,8 +116,9 @@ class TranscriptAssembler {
   }
 
   fun getFullText(): String {
-    val all = ArrayList<AsrWord>(committedWords.size + openWords.size + tailWords.size)
-    all.addAll(committedWords)
+    val committed = allCommittedWords()
+    val all = ArrayList<AsrWord>(committed.size + openWords.size + tailWords.size)
+    all.addAll(committed)
     all.addAll(openWords)
     all.addAll(tailWords)
     return formatWords(all)
@@ -112,8 +135,8 @@ class TranscriptAssembler {
       when (event) {
         is AsrEvent.Commit -> {
           if (event.words.isNotEmpty()) {
-            val hadPrior = committedWords.isNotEmpty()
-            val prevEndsWithNewline = committedWords.lastOrNull()?.text?.endsWith("\n") == true
+            val hadPrior = hasCommittedWords()
+            val prevEndsWithNewline = lastCommittedWord()?.text?.endsWith("\n") == true
             val firstWord = event.words.first()
             val chunkText = formatWords(event.words)
             if (hadPrior && !prevEndsWithNewline && !firstWord.join && !isNewlineToken(firstWord.text)) {
@@ -131,7 +154,7 @@ class TranscriptAssembler {
           committedWords.addAll(event.words)
           openWords = emptyList()
           tailWords = emptyList()
-          replacedAll = formatWords(committedWords)
+          replacedAll = formatWords(allCommittedWords())
           newlyCommitted = StringBuilder()
         }
 
@@ -154,8 +177,8 @@ class TranscriptAssembler {
       ""
     } else {
       val needsLeadingSpace =
-        committedWords.isNotEmpty() &&
-          committedWords.lastOrNull()?.text?.endsWith("\n") != true &&
+        hasCommittedWords() &&
+          lastCommittedWord()?.text?.endsWith("\n") != true &&
           !partialCombined.first().join &&
           !isNewlineToken(partialCombined.first().text)
       (if (needsLeadingSpace) " " else "") + formatWords(partialCombined)

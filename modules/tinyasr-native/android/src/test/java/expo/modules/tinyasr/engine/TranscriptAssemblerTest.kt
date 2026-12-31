@@ -116,4 +116,31 @@ class TranscriptAssemblerTest {
     val gzOut = ModelManager.openMaybeGzip(java.io.ByteArrayInputStream(gzBuf.toByteArray())).use { it.readBytes() }
     assertEquals(String(payload, Charsets.UTF_8), String(gzOut, Charsets.UTF_8))
   }
+
+  @Test
+  fun midDictationLanguageSwitchPreservesPreSwitchWordsOnReplace() {
+    val assembler = TranscriptAssembler()
+
+    // 1. User speaks English sentence and pauses
+    val d1 = assembler.applyEventsJson(
+      """[{"type":"commit","words":[{"text":"Hello","start":0.0,"end":0.3},{"text":"world.","start":0.3,"end":0.6}]},{"type":"eou","at":0.8,"p":0.95}]"""
+    )
+    assertEquals("Hello world.", d1.newlyCommittedText)
+
+    // 2. Mid-dictation switch freezes prior English words before starting Spanish session
+    assembler.freezeCommittedSegment()
+
+    // 3. New Spanish session commits and then emits `replace` from tinypar on finish
+    val d2 = assembler.applyEventsJson(
+      """[{"type":"commit","words":[{"text":"Hola","start":0.0,"end":0.3},{"text":"mundo.","start":0.3,"end":0.6}]}]"""
+    )
+    assertEquals(" Hola mundo.", d2.newlyCommittedText)
+    assertEquals("Hello world. Hola mundo.", d2.fullText)
+
+    val d3 = assembler.applyEventsJson(
+      """[{"type":"replace","words":[{"text":"¡Hola","start":0.0,"end":0.3},{"text":"mundo!","start":0.3,"end":0.6}]}]"""
+    )
+    assertEquals("Hello world. ¡Hola mundo!", d3.replacedAllCommittedText)
+    assertEquals("Hello world. ¡Hola mundo!", d3.fullText)
+  }
 }

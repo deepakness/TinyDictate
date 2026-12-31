@@ -47,6 +47,23 @@ data class SherpaModelSpec(
 }
 
 object SherpaCatalogNative {
+  /** Official 99 languages supported by Whisper Base / Small (v1/v2). */
+  val WHISPER_V2_LANGUAGES: Set<String> = setOf(
+    "en", "zh", "de", "es", "ru", "ko", "fr", "ja", "pt", "tr", "pl", "ca", "nl", "ar", "sv",
+    "it", "id", "hi", "fi", "vi", "he", "uk", "el", "ms", "cs", "ro", "da", "hu", "ta", "no",
+    "th", "ur", "hr", "bg", "lt", "la", "mi", "ml", "cy", "sk", "te", "fa", "lv", "bn", "sr",
+    "az", "sl", "kn", "et", "mk", "br", "eu", "is", "hy", "ne", "mn", "bs", "kk", "sq", "sw",
+    "gl", "mr", "pa", "si", "km", "sn", "yo", "so", "af", "oc", "ka", "be", "tg", "sd", "gu",
+    "am", "yi", "lo", "uz", "fo", "ht", "ps", "tk", "nn", "mt", "sa", "lb", "my", "bo", "tl",
+    "mg", "as", "tt", "haw", "ln", "ha", "ba", "jw", "su"
+  )
+
+  /** Whisper Large-v3 / Turbo adds Cantonese ("yue") to the v2 language table. */
+  val WHISPER_V3_LANGUAGES: Set<String> = WHISPER_V2_LANGUAGES + "yue"
+
+  fun whisperSupportedLanguages(modelId: String): Set<String> =
+    if (modelId == "whisper-turbo") WHISPER_V3_LANGUAGES else WHISPER_V2_LANGUAGES
+
   val MODELS: List<SherpaModelSpec> = listOf(
     SherpaModelSpec(
       id = "moonshine-tiny-en",
@@ -249,12 +266,39 @@ object SherpaCatalogNative {
 
   fun supportsLanguage(spec: SherpaModelSpec, langCode: String): Boolean {
     if (langCode.equals(DictationSettings.LANG_AUTO, ignoreCase = true)) return true
+    val base = langCode.trim().lowercase().substringBefore('-').substringBefore('_')
+    if (spec.kind == SherpaModelKind.WHISPER) {
+      return whisperSupportedLanguages(spec.id).contains(base)
+    }
     if (spec.languages.contains("*")) return true
-    val base = langCode.substringBefore('-').substringBefore('_')
     return spec.languages.any {
       it.equals(langCode, ignoreCase = true) ||
         it.equals(base, ignoreCase = true) ||
         it.startsWith("$base-", ignoreCase = true)
+    }
+  }
+
+  /**
+   * Checks whether [spec] can serve [requestedLang] given the user's preferred language codes.
+   * - Explicit language: must be directly supported by [spec].
+   * - `"auto"`: models with built-in auto-detect require at least one preferred language to match
+   *   (or empty list); single-language / non-auto-detect models require all preferred languages
+   *   to be supported (e.g. an English-only user using Moonshine EN).
+   */
+  fun supportsRequest(
+    spec: SherpaModelSpec,
+    requestedLang: String,
+    preferredCodes: List<String>
+  ): Boolean {
+    val trimmed = requestedLang.trim()
+    if (!trimmed.equals(DictationSettings.LANG_AUTO, ignoreCase = true) && trimmed.isNotEmpty()) {
+      return supportsLanguage(spec, trimmed)
+    }
+    if (preferredCodes.isEmpty()) return true
+    return if (spec.builtInAutoDetect) {
+      preferredCodes.any { supportsLanguage(spec, it) }
+    } else {
+      preferredCodes.all { supportsLanguage(spec, it) }
     }
   }
 }

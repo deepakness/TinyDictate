@@ -24,6 +24,7 @@ export default function ModelsScreen() {
     settings,
     languages,
     installedSherpaIds,
+    partialSherpaModels,
     sherpaDownloads,
     selectEngine,
     updateSettings,
@@ -31,6 +32,11 @@ export default function ModelsScreen() {
     cancelSherpaDownload,
     deleteSherpaModel,
   } = useAppState();
+
+  const partialById = useMemo(
+    () => new Map(partialSherpaModels.map((m) => [m.fileName, m.sizeBytes])),
+    [partialSherpaModels]
+  );
 
   const [filterCode, setFilterCode] = useState<string>('all');
 
@@ -99,6 +105,7 @@ export default function ModelsScreen() {
         {models.map((model) => {
           const isTiny = model.backend === 'tinyasr';
           const installed = isTiny || installedSherpaIds.includes(model.id);
+          const partialBytes = isTiny ? undefined : partialById.get(model.id);
           const isActive = settings.activeEngine === model.id;
           const isFileOnly = settings.fileEngine === model.id && !isActive;
           const dl = sherpaDownloads[model.id];
@@ -159,6 +166,11 @@ export default function ModelsScreen() {
                       <Pressable onPress={() => downloadSherpaModel(model.id)}>
                         <Text style={styles.retryText}>Retry</Text>
                       </Pressable>
+                      {partialBytes ? (
+                        <Pressable onPress={() => deleteSherpaModel(model.id)}>
+                          <Text style={styles.cancelText}>Remove</Text>
+                        </Pressable>
+                      ) : null}
                     </View>
                   )}
                 </View>
@@ -196,6 +208,29 @@ export default function ModelsScreen() {
                       <Icon name="trash-outline" size={18} color={colors.danger} />
                     </Pressable>
                   ) : null}
+                </View>
+              ) : partialBytes ? (
+                <View style={styles.dlBox}>
+                  <Text style={styles.dlText}>
+                    Partial download on phone ({formatBytes(partialBytes)} of {formatBytes(model.totalBytes)})
+                  </Text>
+                  <View style={styles.actions}>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => downloadSherpaModel(model.id)}
+                      style={styles.primaryAction}
+                    >
+                      <Text style={styles.primaryActionText}>Resume download</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove partial files for ${model.name}`}
+                      onPress={() => deleteSherpaModel(model.id)}
+                      style={styles.deleteAction}
+                    >
+                      <Icon name="trash-outline" size={18} color={colors.danger} />
+                    </Pressable>
+                  </View>
                 </View>
               ) : (
                 <View style={styles.downloadBtnWrap}>

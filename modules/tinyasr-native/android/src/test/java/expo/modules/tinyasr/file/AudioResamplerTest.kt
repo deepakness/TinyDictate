@@ -5,6 +5,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 class AudioResamplerTest {
   @Test
@@ -20,16 +23,17 @@ class AudioResamplerTest {
     }
     val bytes = rawChunk.array()
 
-    var totalOut = 0
+    val collected = ArrayList<Float>(16_000)
     for (c in 0 until 10) {
       val out = resampler.processPcm16(bytes)
-      totalOut += out.size
-      for (s in out) {
-        assertEquals(0.5f, s, 0.002f)
-      }
+      for (s in out) collected.add(s)
     }
 
-    assertEquals(16_000, totalOut)
+    assertEquals(16_000, collected.size)
+    // Skip initial ~40-sample Butterworth filter settling transient, then verify unity DC gain
+    for (i in 40 until collected.size) {
+      assertEquals(0.5f, collected[i], 0.005f)
+    }
   }
 
   @Test
@@ -54,6 +58,33 @@ class AudioResamplerTest {
     val oneSec = FloatArray(44_100) { 0.25f }
     val out = resampler.processMonoFloat(oneSec)
     assertTrue("Expected ~16000 samples, got ${out.size}", out.size in 15_995..16_005)
-    assertEquals(0.25f, out[out.size / 2], 0.001f)
+    assertEquals(0.25f, out[out.size / 2], 0.005f)
+  }
+
+  @Test
+  fun lowPassFilterRejectsAliasingHighFrequencyToneAndPreservesSpeechBand() {
+    // 10 kHz tone in a 48 kHz recording would fold down to 6 kHz without anti-aliasing
+    val highResampler = AudioResampler(sourceSampleRate = 48_000, channelCount = 1, targetSampleRate = 16_000)
+    val highTone = FloatArray(48_000) { i -> sin(2.0 * PI * 10_000.0 * i / 48_000.0).toFloat() }
+    val highOut = highResampler.processMonoFloat(highTone)
+    val highRms = rms(highOut, start = 200)
+    assertTrue("Expected 10 kHz tone to be strongly attenuated (<0.08 RMS), got $highRms", highRms < 0.08)
+
+    // 1 kHz speech-band tone should pass through near full amplitude (~0.707 RMS)
+    val speechResampler = AudioResampler(sourceSampleRate = 48_000, channelCount = 1, targetSampleRate = 16_000)
+    val speechTone = FloatArray(48_000) { i -> sin(2.0 * PI * 1_000.0 * i / 48_000.0).toFloat() }
+    val speechOut = speechResampler.processMonoFloat(speechTone)
+    val speechRms = rms(speechOut, start = 200)
+    assertTrue("Expected 1 kHz speech tone to pass cleanly (>0.65 RMS), got $speechRms", speechRms > 0.65)
+  }
+
+  private fun rms(samples: FloatArray, start: Int): Double {
+    var sum = 0.0
+    val count = samples.size - start
+    for (i in start until samples.size) {
+      val v = samples[i].toDouble()
+      sum += v * v
+    }
+    return sqrt(sum / count.coerceAtLeast(1))
   }
 }

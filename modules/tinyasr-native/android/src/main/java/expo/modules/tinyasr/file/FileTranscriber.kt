@@ -24,9 +24,15 @@ data class FileTranscriptSegment(
   val language: String
 )
 
+/**
+ * Incremental progress event emitted to JS while transcribing (carries only [newSegments] added
+ * since the previous event so long multi-hour recordings stay O(1) per tick).
+ */
 data class FileTranscriptionUpdate(
   val state: String, // "running" | "done" | "cancelled" | "error"
+  val uri: String,
   val fileName: String,
+  val sizeBytes: Long,
   val progress: Double, // 0..1
   val decodedSeconds: Double,
   val totalSeconds: Double,
@@ -36,7 +42,29 @@ data class FileTranscriptionUpdate(
   val wordCount: Int,
   val detectedLanguage: String,
   val engineUsed: String,
-  val fullText: String,
+  val newSegments: List<FileTranscriptSegment>,
+  val totalSegments: Int,
+  val error: String? = null
+)
+
+/**
+ * Full persisted snapshot kept in memory so navigating away from `/transcribe` (or a JS reload)
+ * restores the running job, Cancel button, and all transcribed segments seamlessly.
+ */
+data class FileTranscriptionSnapshot(
+  val state: String,
+  val uri: String,
+  val fileName: String,
+  val sizeBytes: Long,
+  val progress: Double,
+  val decodedSeconds: Double,
+  val totalSeconds: Double,
+  val etaSeconds: Double,
+  val speedX: Double,
+  val wordsPerSecond: Double,
+  val wordCount: Int,
+  val detectedLanguage: String,
+  val engineUsed: String,
   val segments: List<FileTranscriptSegment>,
   val error: String? = null
 )
@@ -55,7 +83,18 @@ class FileTranscriber private constructor(context: Context) {
   private val running = AtomicBoolean(false)
   private val cancelled = AtomicBoolean(false)
 
+  @Volatile
+  private var latestSnapshot: FileTranscriptionSnapshot? = null
+
   fun isRunning(): Boolean = running.get()
+
+  fun getLatestSnapshot(): FileTranscriptionSnapshot? = latestSnapshot
+
+  fun clearLatestSnapshot(): Boolean {
+    if (running.get()) return false
+    latestSnapshot = null
+    return true
+  }
 
   fun cancel() {
     cancelled.set(true)
@@ -72,9 +111,93 @@ class FileTranscriber private constructor(context: Context) {
       throw IllegalStateException("Another audio file is already being transcribed.")
     }
     cancelled.set(false)
+    engine.setFileBusy(true)
 
     engine.postToEngineThread {
       var meta: AudioFileMetadata? = null
+      // Shared state preserved on partial failure so transcribed text is never lost.
+      val allSegments = mutableListOf<FileTranscriptSegment>()
+      var emittedCount = 0
+      var lastProgress = 0.0
+      var lastDecodedSec = 0.0
+      var lastTotalSec = -1.0
+      var lastSpeedX = 0.0
+      var lastWps = 0.0
+      var lastWordCount = 0
+      var lastDetectedLang = ""
+      var lastEngineUsed = DictationSettings.ENGINE_TINYASR
+
+      fun publishUpdate(
+        state: String,
+        progress: Double,
+        decodedSec: Double,
+        totalSec: Double,
+        eta: Double,
+        speedX: Double,
+        wps: Double,
+        wordCount: Int,
+        detectedLang: String,
+        engineUsed: String,
+        error: String? = null
+      ) {
+        lastProgress = progress
+        lastDecodedSec = decodedSec
+        lastTotalSec = totalSec
+        lastSpeedX = speedX
+        lastWps = wps
+        lastWordCount = wordCount
+        lastDetectedLang = detectedLang
+        lastEngineUsed = engineUsed
+
+        val delta = if (emittedCount < allSegments.size) {
+          allSegments.subList(emittedCount, allSegments.size).toList()
+        } else {
+          emptyList()
+        }
+        emittedCount = allSegments.size
+
+        val displayName = meta?.displayName ?: "audio"
+        val sizeBytes = meta?.sizeBytes ?: -1L
+        latestSnapshot = FileTranscriptionSnapshot(
+          state = state,
+          uri = uriString,
+          fileName = displayName,
+          sizeBytes = sizeBytes,
+          progress = progress,
+          decodedSeconds = decodedSec,
+          totalSeconds = totalSec,
+          etaSeconds = eta,
+          speedX = speedX,
+          wordsPerSecond = wps,
+          wordCount = wordCount,
+          detectedLanguage = detectedLang,
+          engineUsed = engineUsed,
+          segments = allSegments.toList(),
+          error = error
+        )
+
+        listener.onUpdate(
+          FileTranscriptionUpdate(
+            state = state,
+            uri = uriString,
+            fileName = displayName,
+            sizeBytes = sizeBytes,
+            progress = progress,
+            decodedSeconds = decodedSec,
+            totalSeconds = totalSec,
+            etaSeconds = eta,
+            speedX = speedX,
+            wordsPerSecond = wps,
+            wordCount = wordCount,
+            detectedLanguage = detectedLang,
+            engineUsed = engineUsed,
+            newSegments = delta,
+            totalSegments = allSegments.size,
+            error = error
+          )
+        )
+      }
+
       try {
         if (engine.isLiveListening()) {
           throw IllegalStateException("Stop live dictation before transcribing an audio file.")
@@ -82,6 +205,7 @@ class FileTranscriber private constructor(context: Context) {
 
         val uri = Uri.parse(uriString)
         meta = AudioFileDecoder.inspect(appContext, uri)
+        lastTotalSec = meta.durationSeconds
         val settings = DictationSettings.load(appContext)
         val requestedLang = (languageOverride ?: settings.activeLanguage).trim()
         val requestedEngine = when {
@@ -98,35 +222,46 @@ class FileTranscriber private constructor(context: Context) {
         )
 
         val sherpaSpec = SherpaCatalogNative.find(requestedEngine)
-        if (sherpaSpec != null && engine.modelManager.hasSherpaModel(sherpaSpec.id)) {
-          runSherpaFileTranscription(uri, meta, sherpaSpec, requestedLang, listener)
+        val preferredCodes = settings.preferredLanguages.mapNotNull { key ->
+          key.substringAfter(':', "").trim().takeIf { it.isNotEmpty() }
+        }
+        val useSherpa = sherpaSpec != null &&
+          engine.modelManager.hasSherpaModel(sherpaSpec.id) &&
+          SherpaCatalogNative.supportsRequest(sherpaSpec, requestedLang, preferredCodes)
+
+        if (useSherpa) {
+          runSherpaFileTranscription(uri, meta, sherpaSpec!!, requestedLang, allSegments, ::publishUpdate)
         } else {
-          runTinyAsrFileTranscription(uri, meta, settings, requestedLang, packFileOverride, listener)
+          runTinyAsrFileTranscription(
+            uri,
+            meta,
+            settings,
+            requestedLang,
+            packFileOverride,
+            allSegments,
+            ::publishUpdate
+          )
         }
       } catch (t: Throwable) {
         Log.e(TAG, "File transcription failed", t)
-        val name = meta?.displayName ?: "audio"
-        listener.onUpdate(
-          FileTranscriptionUpdate(
-            state = if (cancelled.get()) "cancelled" else "error",
-            fileName = name,
-            progress = 0.0,
-            decodedSeconds = 0.0,
-            totalSeconds = meta?.durationSeconds ?: -1.0,
-            etaSeconds = -1.0,
-            speedX = 0.0,
-            wordsPerSecond = 0.0,
-            wordCount = 0,
-            detectedLanguage = "",
-            engineUsed = "",
-            fullText = "",
-            segments = emptyList(),
-            error = if (cancelled.get()) null else (t.message ?: "Could not transcribe audio file.")
-          )
+        val finalState = if (cancelled.get()) "cancelled" else "error"
+        publishUpdate(
+          state = finalState,
+          progress = lastProgress,
+          decodedSec = lastDecodedSec,
+          totalSec = if (lastTotalSec > 0.0) lastTotalSec else lastDecodedSec,
+          eta = -1.0,
+          speedX = lastSpeedX,
+          wps = lastWps,
+          wordCount = lastWordCount,
+          detectedLang = lastDetectedLang,
+          engineUsed = lastEngineUsed,
+          error = if (cancelled.get()) null else (t.message ?: "Could not transcribe audio file.")
         )
       } finally {
         AudioTranscriptionService.stop(appContext)
         engine.scheduleIdleUnloadFromFileLocked()
+        engine.setFileBusy(false)
         running.set(false)
       }
     }
@@ -138,7 +273,20 @@ class FileTranscriber private constructor(context: Context) {
     settings: DictationSettings,
     requestedLang: String,
     packFileOverride: String?,
-    listener: FileTranscriptionListener
+    allSegments: MutableList<FileTranscriptSegment>,
+    publishUpdate: (
+      state: String,
+      progress: Double,
+      decodedSec: Double,
+      totalSec: Double,
+      eta: Double,
+      speedX: Double,
+      wps: Double,
+      wordCount: Int,
+      detectedLang: String,
+      engineUsed: String,
+      error: String?
+    ) -> Unit
   ) {
     val installedPacks = engine.modelManager.listInstalledModels()
       .map { it.fileName }
@@ -172,8 +320,6 @@ class FileTranscriber private constructor(context: Context) {
 
     var filePtr = 0L
     var activeLangCode = ""
-    val segments = mutableListOf<FileTranscriptSegment>()
-    val textBuilder = StringBuilder()
     var wordCount = 0
     val startedAtMs = SystemClock.elapsedRealtime()
     var lastEmitAtMs = 0L
@@ -209,12 +355,7 @@ class FileTranscriber private constructor(context: Context) {
 
         val start = words.first().start + timeOffsetSec
         val end = words.last().end + timeOffsetSec
-        segments.add(FileTranscriptSegment(start, end, pieceText, activeLangCode))
-
-        if (textBuilder.isNotEmpty() && !textBuilder.endsWith("\n") && !pieceText.startsWith("\n")) {
-          textBuilder.append(' ')
-        }
-        textBuilder.append(pieceText)
+        allSegments.add(FileTranscriptSegment(start, end, pieceText, activeLangCode))
         wordCount += countWords(pieceText)
       }
     }
@@ -257,22 +398,18 @@ class FileTranscriber private constructor(context: Context) {
         )
       }
 
-      listener.onUpdate(
-        FileTranscriptionUpdate(
-          state = forceState,
-          fileName = meta.displayName,
-          progress = progress,
-          decodedSeconds = decodedSec,
-          totalSeconds = if (totalSec > 0.0) totalSec else decodedSec,
-          etaSeconds = eta,
-          speedX = speedX,
-          wordsPerSecond = wps,
-          wordCount = wordCount,
-          detectedLanguage = activeLangCode,
-          engineUsed = DictationSettings.ENGINE_TINYASR,
-          fullText = textBuilder.toString(),
-          segments = segments.toList()
-        )
+      publishUpdate(
+        forceState,
+        progress,
+        decodedSec,
+        if (totalSec > 0.0) totalSec else decodedSec,
+        eta,
+        speedX,
+        wps,
+        wordCount,
+        activeLangCode,
+        DictationSettings.ENGINE_TINYASR,
+        null
       )
     }
 
@@ -283,8 +420,47 @@ class FileTranscriber private constructor(context: Context) {
 
       val initialLidBuffer = ArrayList<FloatArray>()
       var initialLidSamples = 0
-      val windowLidBuffer = ArrayList<FloatArray>()
-      var windowLidSamples = 0
+      val holdbackBuffer = ArrayList<FloatArray>()
+      var holdbackSamples = 0
+      var holdbackStartSec = 0.0
+
+      fun flushHoldbackWindow(currentDecodedSec: Double, checkLanguage: Boolean) {
+        if (holdbackBuffer.isEmpty()) return
+        val active = activeChoice
+        if (checkLanguage && useLid && settings.autoSwitchLanguageMidDictation && active != null) {
+          val flat = concatChunks(holdbackBuffer)
+          val speech = TinyAsrNative.nativeLidSpeechSamples(lidPtr, flat, flat.size)
+          if (speech >= AutoDetectPolicy.FILE_MIN_SPEECH_SAMPLES) {
+            val raw = TinyAsrNative.nativeLidDetect(lidPtr, flat, flat.size, candidateCsv)
+            val pred = AutoDetectPolicy.parseRawResult(raw)
+            val nextChoice = AutoDetectPolicy.decideFileSegment(
+              pred,
+              previous = active,
+              candidates = candidates,
+              speechSamples = speech,
+              activePackFile = settings.activePackFile
+            )
+            if (nextChoice.code != active.code || nextChoice.packFile != active.packFile) {
+              Log.i(TAG, "Mid-file language switch: ${active.code} -> ${nextChoice.code} at ${holdbackStartSec}s")
+              if (filePtr != 0L) {
+                TinyAsrNative.nativeFileFinish(filePtr)
+                drainPieces()
+              }
+              timeOffsetSec = holdbackStartSec
+              openFileSession(nextChoice)
+            }
+          }
+        }
+        if (filePtr != 0L) {
+          for (c in holdbackBuffer) {
+            TinyAsrNative.nativeFilePush(filePtr, c, c.size)
+            drainPieces()
+          }
+        }
+        holdbackBuffer.clear()
+        holdbackSamples = 0
+        holdbackStartSec = currentDecodedSec
+      }
 
       val totalDecoded = AudioFileDecoder.decodeStreaming(
         context = appContext,
@@ -314,43 +490,27 @@ class FileTranscriber private constructor(context: Context) {
               }
               initialLidBuffer.clear()
               initialLidSamples = 0
+              holdbackStartSec = decodedSec
             }
           }
           emitProgress(decodedSec)
           return@decodeStreaming
         }
 
-        TinyAsrNative.nativeFilePush(filePtr, chunk, chunk.size)
-        drainPieces()
-
-        // Optional mid-file language switching for multilingual recordings (checked every ~12s)
         if (useLid && settings.autoSwitchLanguageMidDictation && activeChoice != null) {
-          windowLidBuffer.add(chunk)
-          windowLidSamples += chunk.size
-          if (windowLidSamples >= FILE_RESCAN_INTERVAL_SAMPLES) {
-            val flat = concatChunks(windowLidBuffer)
-            val speech = TinyAsrNative.nativeLidSpeechSamples(lidPtr, flat, flat.size)
-            if (speech >= AutoDetectPolicy.FILE_MIN_SPEECH_SAMPLES) {
-              val raw = TinyAsrNative.nativeLidDetect(lidPtr, flat, flat.size, candidateCsv)
-              val pred = AutoDetectPolicy.parseRawResult(raw)
-              val nextChoice = AutoDetectPolicy.decideFileSegment(
-                pred,
-                previous = activeChoice,
-                candidates = candidates,
-                speechSamples = speech,
-                activePackFile = settings.activePackFile
-              )
-              if (nextChoice.code != activeChoice!!.code || nextChoice.packFile != activeChoice!!.packFile) {
-                Log.i(TAG, "Mid-file language switch: ${activeChoice!!.code} -> ${nextChoice.code} at ${decodedSec}s")
-                TinyAsrNative.nativeFileFinish(filePtr)
-                drainPieces()
-                timeOffsetSec = decodedSec
-                openFileSession(nextChoice)
-              }
-            }
-            windowLidBuffer.clear()
-            windowLidSamples = 0
+          // Hold back each window until LID checks it so a language change is pushed to the
+          // new language's session instead of polluting the transcript with old-language text.
+          if (holdbackBuffer.isEmpty()) {
+            holdbackStartSec = (decodedSec - (chunk.size.toDouble() / 16_000.0)).coerceAtLeast(0.0)
           }
+          holdbackBuffer.add(chunk)
+          holdbackSamples += chunk.size
+          if (holdbackSamples >= FILE_RESCAN_INTERVAL_SAMPLES) {
+            flushHoldbackWindow(decodedSec, checkLanguage = true)
+          }
+        } else {
+          TinyAsrNative.nativeFilePush(filePtr, chunk, chunk.size)
+          drainPieces()
         }
 
         emitProgress(decodedSec)
@@ -361,7 +521,6 @@ class FileTranscriber private constructor(context: Context) {
         return
       }
 
-      // If audio was shorter than FILE_INITIAL_LID_SAMPLES, run LID + transcribe now
       if (filePtr == 0L && initialLidBuffer.isNotEmpty()) {
         val flat = concatChunks(initialLidBuffer)
         val raw = if (lidPtr != 0L) TinyAsrNative.nativeLidDetect(lidPtr, flat, flat.size, candidateCsv) else null
@@ -381,6 +540,8 @@ class FileTranscriber private constructor(context: Context) {
         initialLidBuffer.clear()
       }
 
+      flushHoldbackWindow(totalDecoded, checkLanguage = true)
+
       if (filePtr != 0L) {
         TinyAsrNative.nativeFileFinish(filePtr)
         drainPieces()
@@ -399,14 +560,25 @@ class FileTranscriber private constructor(context: Context) {
     meta: AudioFileMetadata,
     spec: SherpaModelSpec,
     requestedLang: String,
-    listener: FileTranscriptionListener
+    allSegments: MutableList<FileTranscriptSegment>,
+    publishUpdate: (
+      state: String,
+      progress: Double,
+      decodedSec: Double,
+      totalSec: Double,
+      eta: Double,
+      speedX: Double,
+      wps: Double,
+      wordCount: Int,
+      detectedLang: String,
+      engineUsed: String,
+      error: String?
+    ) -> Unit
   ) {
     engine.ensureSherpaForFileLocked(spec, requestedLang)
     val vad = engine.sherpaBackend.ensureVad(maxSpeechDurationSec = 18.0f, minSilenceDurationSec = 0.5f)
     vad.reset()
 
-    val segments = mutableListOf<FileTranscriptSegment>()
-    val textBuilder = StringBuilder()
     var wordCount = 0
     var detectedLang = if (spec.languages.size == 1 && spec.languages[0] != "*") spec.languages[0] else ""
     val startedAtMs = SystemClock.elapsedRealtime()
@@ -425,9 +597,7 @@ class FileTranscriber private constructor(context: Context) {
         if (out.text.isNotEmpty()) {
           val startSec = seg.start.toDouble() / 16_000.0
           val endSec = startSec + (seg.samples.size.toDouble() / 16_000.0)
-          segments.add(FileTranscriptSegment(startSec, endSec, out.text, detectedLang))
-          if (textBuilder.isNotEmpty()) textBuilder.append(' ')
-          textBuilder.append(out.text)
+          allSegments.add(FileTranscriptSegment(startSec, endSec, out.text, detectedLang))
           wordCount += countWords(out.text)
         }
       }
@@ -470,22 +640,18 @@ class FileTranscriber private constructor(context: Context) {
         )
       }
 
-      listener.onUpdate(
-        FileTranscriptionUpdate(
-          state = forceState,
-          fileName = meta.displayName,
-          progress = progress,
-          decodedSeconds = decodedSec,
-          totalSeconds = if (totalSec > 0.0) totalSec else decodedSec,
-          etaSeconds = eta,
-          speedX = speedX,
-          wordsPerSecond = wps,
-          wordCount = wordCount,
-          detectedLanguage = detectedLang,
-          engineUsed = spec.id,
-          fullText = textBuilder.toString(),
-          segments = segments.toList()
-        )
+      publishUpdate(
+        forceState,
+        progress,
+        decodedSec,
+        if (totalSec > 0.0) totalSec else decodedSec,
+        eta,
+        speedX,
+        wps,
+        wordCount,
+        detectedLang,
+        spec.id,
+        null
       )
     }
 
@@ -543,7 +709,7 @@ class FileTranscriber private constructor(context: Context) {
     private const val EMIT_INTERVAL_MS = 250L
     private const val FILE_INITIAL_LID_SAMPLES = 16_000 * 5
     private const val FILE_MAX_INITIAL_LID_SAMPLES = 16_000 * 12
-    private const val FILE_RESCAN_INTERVAL_SAMPLES = 16_000 * 12
+    private const val FILE_RESCAN_INTERVAL_SAMPLES = 16_000 * 8
 
     @Volatile
     private var instance: FileTranscriber? = null
