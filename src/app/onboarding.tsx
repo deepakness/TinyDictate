@@ -259,17 +259,24 @@ function ChooseModel({ onNext }: StepProps) {
     downloadSherpaModel,
   } = useAppState();
   const [filterCode, setFilterCode] = useState<string>(() => languages[0]?.code ?? 'all');
+  const [userChangedFilter, setUserChangedFilter] = useState(false);
   const [pickedId, setPickedId] = useState<string>(settings.activeEngine || TINYASR_MODEL.id);
+
+  const effectiveFilter =
+    !userChangedFilter && filterCode === 'all' && languages.length > 0
+      ? languages[0].code
+      : filterCode;
 
   const filterChips = useMemo(() => {
     const items = languages.map((l) => ({ code: l.code, label: l.label }));
     return [...items, { code: 'all', label: 'All models' }];
   }, [languages]);
 
-  const options = useMemo(() => filterModelsByLanguage(filterCode), [filterCode]);
+  const options = useMemo(() => filterModelsByLanguage(effectiveFilter), [effectiveFilter]);
   const pickedModel = options.find((m) => m.id === pickedId) ?? TINYASR_MODEL;
 
   const selectFilter = (code: string) => {
+    setUserChangedFilter(true);
     setFilterCode(code);
     const nextOptions = filterModelsByLanguage(code);
     if (!nextOptions.some((m) => m.id === pickedId)) {
@@ -293,7 +300,7 @@ function ChooseModel({ onNext }: StepProps) {
         <Body text="TinyASR is already downloading as the fast default. You can also pick a specialized model for your language." />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
           {filterChips.map((chip) => {
-            const active = chip.code === filterCode;
+            const active = chip.code === effectiveFilter;
             return (
               <Pressable
                 key={chip.code}

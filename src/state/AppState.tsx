@@ -159,7 +159,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       if (!isNativeModuleAvailable) return;
       const uri = getNativeModule().consumePendingSharedAudio();
       if (uri) {
-        router.push({ pathname: '/transcribe', params: { uri } });
+        router.navigate({ pathname: '/transcribe', params: { uri } });
       }
     };
 

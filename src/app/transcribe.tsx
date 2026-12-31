@@ -145,11 +145,17 @@ export default function TranscribeScreen() {
           engineUsed: event.engineUsed,
           error: event.error,
         });
-        if (event.newSegments.length > 0) {
-          setSegments((prev) => [...prev, ...event.newSegments]);
-        }
-        if (event.state === 'error' && event.error) {
+        if (event.state === 'running') {
+          setError(null);
+        } else if (event.state === 'error' && event.error) {
           setError(event.error);
+        }
+        if (event.newSegments.length > 0) {
+          setSegments((prev) =>
+            event.totalSegments === event.newSegments.length
+              ? event.newSegments
+              : [...prev, ...event.newSegments]
+          );
         }
       }
     );
