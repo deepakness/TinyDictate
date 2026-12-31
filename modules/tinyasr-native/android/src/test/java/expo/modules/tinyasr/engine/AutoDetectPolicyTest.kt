@@ -74,45 +74,6 @@ class AutoDetectPolicyTest {
   }
 
   @Test
-  fun decideMidDictationSwitchEnforcesHysteresisAndMinSpeech() {
-    // Too short -> do not switch
-    assertNull(
-      AutoDetectPolicy.decideMidDictationSwitch(
-        prediction = AutoDetectPolicy.LidPrediction("hi", 0.95f),
-        currentLanguage = en,
-        candidates = candidates,
-        speechSamplesInSegment = 16_000
-      )
-    )
-    // Confidence below 0.80 -> do not switch
-    assertNull(
-      AutoDetectPolicy.decideMidDictationSwitch(
-        prediction = AutoDetectPolicy.LidPrediction("hi", 0.74f),
-        currentLanguage = en,
-        candidates = candidates,
-        speechSamplesInSegment = 24_000
-      )
-    )
-    // Same language -> do not switch
-    assertNull(
-      AutoDetectPolicy.decideMidDictationSwitch(
-        prediction = AutoDetectPolicy.LidPrediction("en", 0.96f),
-        currentLanguage = en,
-        candidates = candidates,
-        speechSamplesInSegment = 24_000
-      )
-    )
-    // Strong evidence on a new language -> switch!
-    val switched = AutoDetectPolicy.decideMidDictationSwitch(
-      prediction = AutoDetectPolicy.LidPrediction("hi", 0.88f),
-      currentLanguage = en,
-      candidates = candidates,
-      speechSamplesInSegment = 25_000
-    )
-    assertEquals("hi", switched?.code)
-  }
-
-  @Test
   fun decideFileSegmentSmoothsShortUncertainTurns() {
     val stay = AutoDetectPolicy.decideFileSegment(
       prediction = AutoDetectPolicy.LidPrediction("fr", 0.60f),

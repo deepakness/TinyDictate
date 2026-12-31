@@ -3,8 +3,8 @@ package expo.modules.tinyasr.engine
 /**
  * Pure decision logic for spoken language auto-detection (TinyLID).
  *
- * Separates initial utterance detection, between-sentence mid-dictation language switching,
- * and audio-file segment detection so every threshold and fallback path is deterministic and
+ * Covers the start of a dictation and audio files; [LiveLanguageTracker] follows the language after
+ * that. Keeps audio-file segment detection so every threshold and fallback path is deterministic and
  * unit-tested without native dependencies.
  */
 object AutoDetectPolicy {
@@ -15,10 +15,6 @@ object AutoDetectPolicy {
   const val INITIAL_MIN_SPEECH_SAMPLES_ON_PAUSE = 9_600
   const val INITIAL_RETRY_STEP_SAMPLES = 12_800
   const val INITIAL_CONFIDENCE_THRESHOLD = 0.70f
-
-  /** Mid-dictation between-sentence switching requires stronger evidence (hysteresis) so it never flaps. */
-  const val MID_SWITCH_MIN_SPEECH_SAMPLES = 24_000
-  const val MID_SWITCH_CONFIDENCE_THRESHOLD = 0.80f
 
   /** Uploaded file segment detection (can use longer windows, slightly lower threshold). */
   const val FILE_MIN_SPEECH_SAMPLES = 19_200
@@ -109,28 +105,6 @@ object AutoDetectPolicy {
     } else {
       Decision.WaitForMoreSpeech
     }
-  }
-
-  /**
-   * Decides whether a new sentence after a pause/EOU in the same dictation should switch
-   * from [currentLanguage] to a different candidate.
-   */
-  fun decideMidDictationSwitch(
-    prediction: LidPrediction?,
-    currentLanguage: LanguageChoice,
-    candidates: List<LanguageChoice>,
-    speechSamplesInSegment: Int
-  ): LanguageChoice? {
-    if (prediction == null) return null
-    if (speechSamplesInSegment < MID_SWITCH_MIN_SPEECH_SAMPLES) return null
-    if (prediction.probability < MID_SWITCH_CONFIDENCE_THRESHOLD) return null
-    val matched = matchCandidate(prediction.code, candidates) ?: return null
-    if (matched.code.equals(currentLanguage.code, ignoreCase = true) &&
-      matched.packFile == currentLanguage.packFile
-    ) {
-      return null
-    }
-    return matched
   }
 
   /**

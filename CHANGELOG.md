@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- With Auto-detect, dictation follows you from one language to another in both directions, even in
+  the middle of a sentence. Before, starting in English and continuing in Hindi often did not switch
+- Auto-detect no longer drops the first words when you speak softly or hold the phone away
+- The voice keyboard is one row of keys instead of a full-size keyboard, so more of the app stays
+  visible. Tap the language to choose another one or open Settings
+- "Stop when I pause" also works in Hindi
+
 ## 1.3.2
 
 - The privacy policy is linked in Settings

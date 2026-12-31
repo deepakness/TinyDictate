@@ -32,8 +32,8 @@ recognition engine.
   [privacy policy](PRIVACY.md).
 - **Offline.** The internet is only used to download languages, about 35 MB each.
 - **Works in every app.** Text appears as you speak, with punctuation.
-- **Knows which language you're speaking.** Pick the ones you use and it detects the right one each
-  time you dictate.
+- **Knows which language you're speaking.** Pick the ones you use and it follows you from one to
+  another while you talk.
 - **Works with other keyboards.** HeliBoard, FlorisBoard and other keyboards that support Android's
   speech service can use TinyDictate behind their own mic button.
 
@@ -85,8 +85,8 @@ and
 <summary><b>It picks the wrong language</b></summary>
 <br />
 
-Remove languages you don't speak, so there are fewer to confuse. You can also tap the language name at
-the top left of the keyboard and choose one directly.
+Remove languages you don't speak, so there are fewer to confuse. You can also tap the language name on
+the keyboard and choose one directly.
 
 </details>
 

@@ -40,25 +40,53 @@ class TranscriptAssembler {
   private var openWords: List<AsrWord> = emptyList()
   private var tailWords: List<AsrWord> = emptyList()
 
+  /** Where the current session began; its own word times count from zero. */
+  private var sessionStart = 0.0
+
   fun reset() {
     frozenCommittedWords.clear()
     committedWords.clear()
     openWords = emptyList()
     tailWords = emptyList()
+    sessionStart = 0.0
   }
 
   /**
-   * Freezes all words committed so far into a base that later `replace` events (e.g. from `tinypar`
-   * on a new session after a mid-dictation language switch) will preserve, and drops uncommitted partials.
+   * Continues in a new recognizer session that starts [atSeconds] into the dictation: words from
+   * there on are dropped, because the new session hears that audio again, and the rest is frozen so
+   * later `replace` events never touch it. The returned delta makes the text field match.
    */
-  fun freezeCommittedSegment() {
-    if (committedWords.isNotEmpty()) {
-      frozenCommittedWords.addAll(committedWords)
-      committedWords.clear()
-    }
+  fun continueFrom(atSeconds: Double): TranscriptDelta {
+    val limit = atSeconds - CUT_TOLERANCE_SECONDS
+    val keptCommitted = committedWords.takeWhile { it.start < limit }
+    val committedCut = keptCommitted.size < committedWords.size
+    val keptOpen = if (committedCut) emptyList() else (openWords + tailWords).takeWhile { it.start < limit }
+
+    val before = formatWords(allCommittedWords())
+    frozenCommittedWords.addAll(keptCommitted)
+    frozenCommittedWords.addAll(keptOpen)
+    committedWords.clear()
     openWords = emptyList()
     tailWords = emptyList()
+    sessionStart = atSeconds
+
+    val after = getFullText()
+    return TranscriptDelta(
+      newlyCommittedText = if (committedCut) "" else after.removePrefix(before),
+      replacedAllCommittedText = if (committedCut) after else null,
+      currentPartialText = "",
+      fullText = after,
+      endOfTurnDetected = false,
+      endOfTurnProbability = 0.0
+    )
   }
+
+  /** When the last final word ended, in seconds since the dictation started. */
+  fun lastCommittedEnd(): Double? = lastCommittedWord()?.end
+
+  private fun shifted(words: List<AsrWord>): List<AsrWord> =
+    if (sessionStart == 0.0) words
+    else words.map { it.copy(start = it.start + sessionStart, end = it.end + sessionStart) }
 
   private fun allCommittedWords(): List<AsrWord> {
     if (frozenCommittedWords.isEmpty()) return committedWords
@@ -143,7 +171,7 @@ class TranscriptAssembler {
               newlyCommitted.append(' ')
             }
             newlyCommitted.append(chunkText)
-            committedWords.addAll(event.words)
+            committedWords.addAll(shifted(event.words))
           }
           openWords = emptyList()
           tailWords = emptyList()
@@ -151,7 +179,7 @@ class TranscriptAssembler {
 
         is AsrEvent.Replace -> {
           committedWords.clear()
-          committedWords.addAll(event.words)
+          committedWords.addAll(shifted(event.words))
           openWords = emptyList()
           tailWords = emptyList()
           replacedAll = formatWords(allCommittedWords())
@@ -159,8 +187,8 @@ class TranscriptAssembler {
         }
 
         is AsrEvent.Partial -> {
-          openWords = event.open
-          tailWords = event.tail
+          openWords = shifted(event.open)
+          tailWords = shifted(event.tail)
         }
 
         is AsrEvent.Eou -> {
@@ -195,6 +223,8 @@ class TranscriptAssembler {
   }
 
   companion object {
+    private const val CUT_TOLERANCE_SECONDS = 0.05
+
     fun isNewlineToken(text: String): Boolean = text == "\n" || text == "\n\n"
 
     fun parseWordArray(arr: JSONArray?): List<AsrWord> {

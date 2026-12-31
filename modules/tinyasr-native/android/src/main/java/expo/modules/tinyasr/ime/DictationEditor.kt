@@ -32,7 +32,7 @@ internal class DictationEditor(private val connection: () -> InputConnection?) {
       val rewritten = delta.replacedAllCommittedText
       if (rewritten != null) {
         clearComposing(ic)
-        if (inserted.isEmpty() || deleteInserted(ic)) commit(ic, rewritten)
+        if ((inserted.isEmpty() || deleteInserted(ic)) && rewritten.isNotEmpty()) commit(ic, rewritten)
         return
       }
       if (delta.newlyCommittedText.isNotEmpty()) {
@@ -55,12 +55,6 @@ internal class DictationEditor(private val connection: () -> InputConnection?) {
     if (composing.isEmpty()) return
     connection()?.finishComposingText()
     inserted.append(composing)
-    composing = ""
-  }
-
-  /** Removes only the words that are still being refined. */
-  fun dropUnconfirmed() {
-    connection()?.let { clearComposing(it) }
     composing = ""
   }
 

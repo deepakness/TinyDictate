@@ -44,9 +44,6 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
   /** Identifies the running dictation. Events from any older one are ignored. */
   private var session = 0
 
-  /** Runs once the last words are in the text field, e.g. "send" tapped while still speaking. */
-  private var afterFinish: (() -> Unit)? = null
-
   override fun onCreate() {
     super.onCreate()
     engine = TinyAsrEngine.getInstance(applicationContext)
@@ -118,41 +115,28 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
   override fun onUndo() {
     val undone = editor.undo()
     keyboard?.showUndo(false)
-    keyboard?.showStatus(
+    keyboard?.showMessage(
       getString(if (undone) R.string.td_status_undone else R.string.td_status_undo_failed)
     )
   }
 
-  override fun onSpaceOrCancel() {
-    if (phase != Phase.IDLE) {
-      cancelListening()
-      return
-    }
-    forgetDictation()
-    currentInputConnection?.commitText(" ", 1)
+  override fun onCancel() {
+    if (phase != Phase.IDLE) cancelListening()
   }
 
   override fun onBackspace() {
-    if (phase != Phase.IDLE) {
-      // Stop first, so words still being recognized cannot bring deleted text back.
-      stopEngine()
-      editor.dropUnconfirmed()
-    }
     forgetDictation()
     sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
   }
 
-  override fun onEnter() = whenFinished {
+  override fun onEnter() {
     forgetDictation()
     if (!sendDefaultEditorAction(true)) {
       sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
     }
   }
 
-  override fun onSwitchKeyboard() {
-    // A second tap does not wait for the last words.
-    if (phase == Phase.FINISHING) switchToPreviousKeyboard() else whenFinished(::switchToPreviousKeyboard)
-  }
+  override fun onSwitchKeyboard() = switchToPreviousKeyboard()
 
   override fun onPickKeyboard() {
     (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
@@ -167,10 +151,6 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
       return
     }
     val languages = enabledLanguages()
-    if (languages.isEmpty()) {
-      openApp("languages")
-      return
-    }
     val settings = DictationSettings.load(this)
     val auto = isAuto(settings)
     val options = mutableListOf<LanguageOption>()
@@ -190,8 +170,7 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
         )
       }
     }
-    options += LanguageOption(getString(R.string.td_lang_add), false) { openApp("languages") }
-    view.openLanguages(options)
+    view.openLanguages(options, onAdd = { openApp("languages") })
   }
 
   override fun onCycleLanguage() {
@@ -238,7 +217,6 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
     val settings = DictationSettings.load(this)
     forgetDictation()
     detectedLanguage = null
-    afterFinish = null
     refreshLanguage()
     setPhase(Phase.PREPARING)
     engine.startDictation(
@@ -269,19 +247,8 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
 
   private fun stopEngine() {
     session++
-    afterFinish = null
     engine.cancelDictation()
     setPhase(Phase.IDLE)
-  }
-
-  /** Runs [action] now, or once the current dictation has been written out completely. */
-  private fun whenFinished(action: () -> Unit) {
-    if (phase == Phase.IDLE) {
-      action()
-      return
-    }
-    afterFinish = action
-    if (phase != Phase.FINISHING) finishListening()
   }
 
   private fun onSessionEnded(completed: Boolean) {
@@ -290,11 +257,7 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
     editor.finish()
     setPhase(Phase.IDLE)
     keyboard?.showUndo(editor.canUndo)
-    val next = afterFinish
-    afterFinish = null
-    if (next != null) {
-      next()
-    } else if (completed && editor.canUndo && DictationSettings.load(this).autoSwitchBack) {
+    if (completed && editor.canUndo && DictationSettings.load(this).autoSwitchBack) {
       switchToPreviousKeyboard()
     }
   }
@@ -307,6 +270,10 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
   private fun setPhase(next: Phase) {
     phase = next
     keyboard?.showPhase(next)
+    if (next == Phase.IDLE) {
+      detectedLanguage = null // the next dictation starts from Auto again
+      refreshLanguage()
+    }
   }
 
   /** Engine callbacks arrive on its own threads. */
@@ -338,9 +305,8 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
     }
 
     override fun onError(message: String) = onMain {
-      afterFinish = null
       onSessionEnded(completed = false)
-      keyboard?.showStatus(message, isError = true)
+      keyboard?.showMessage(message, isError = true)
     }
   }
 

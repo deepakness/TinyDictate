@@ -126,8 +126,8 @@ export default function SettingsScreen() {
           onChange={(autoStopOnSilence) => updateSettings({ autoStopOnSilence })}
         />
         <SwitchRow
-          title="Switch languages between sentences"
-          detail="Re-check spoken language after pauses when Auto-detect is on"
+          title="Switch languages while I speak"
+          detail="With Auto-detect, follow you from one language to another, even mid-sentence"
           value={settings.autoSwitchLanguageMidDictation}
           onChange={(autoSwitchLanguageMidDictation) =>
             updateSettings({ autoSwitchLanguageMidDictation })

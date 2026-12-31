@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Voice keyboard: status line -->
-    <string name="td_status_idle">Tap to speak</string>
+    <!-- Voice keyboard: status -->
+    <string name="td_status_idle">Ready</string>
     <string name="td_status_preparing">Getting ready…</string>
     <string name="td_status_listening">Listening</string>
     <string name="td_status_detecting">Detecting language…</string>
@@ -10,11 +10,9 @@
     <string name="td_status_undo_failed">Can’t undo, the text has changed</string>
 
     <!-- Voice keyboard: keys -->
-    <string name="td_key_space">space</string>
-    <string name="td_key_cancel">Cancel</string>
-    <string name="td_key_undo">Undo</string>
     <string name="td_cd_start">Start dictation</string>
     <string name="td_cd_stop">Stop dictation</string>
+    <string name="td_cd_cancel">Cancel and remove text</string>
     <string name="td_cd_keyboard">Back to previous keyboard</string>
     <string name="td_cd_backspace">Delete</string>
     <string name="td_cd_undo">Undo last dictation</string>
@@ -30,7 +28,8 @@
     <string name="td_lang_auto">Auto</string>
     <string name="td_lang_auto_detected">Auto · %1$s</string>
     <string name="td_lang_auto_option">Auto-detect</string>
-    <string name="td_lang_add">Add language…</string>
+    <string name="td_lang_add">+ Add</string>
+    <string name="td_cd_add_language">Add a language</string>
 
     <!-- Voice keyboard: setup notices -->
     <string name="td_notice_mic_title">Microphone access is off</string>
