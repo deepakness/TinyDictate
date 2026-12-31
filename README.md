@@ -6,7 +6,13 @@
 
 **Type with your voice in any Android app. Private, offline, 75 languages.**
 
-[**Download the APK**](https://github.com/deepakness/TinyDictate/releases/latest/download/TinyDictate.apk) · [All releases](https://github.com/deepakness/TinyDictate/releases) · [Report a bug](https://github.com/deepakness/TinyDictate/issues/new/choose)
+<p>
+  <a href="https://play.google.com/store/apps/details?id=com.tinydictate.app">
+    <img src="docs/google-play-badge.svg" height="54" alt="Get it on Google Play" />
+  </a>
+</p>
+
+[Download APK](https://github.com/deepakness/TinyDictate/releases/latest/download/TinyDictate.apk) · [All releases](https://github.com/deepakness/TinyDictate/releases) · [Report a bug](https://github.com/deepakness/TinyDictate/issues/new/choose)
 
 <br />
 
@@ -36,8 +42,9 @@ recognition engine.
 You need Android 7.0 or later on a 64-bit ARM phone, which is nearly every phone from the last
 several years.
 
-1. [Download `TinyDictate.apk`](https://github.com/deepakness/TinyDictate/releases/latest/download/TinyDictate.apk)
-   on your phone and open it. Android asks you to allow installs from your browser the first time.
+1. Install from [**Google Play**](https://play.google.com/store/apps/details?id=com.tinydictate.app),
+   or [download `TinyDictate.apk`](https://github.com/deepakness/TinyDictate/releases/latest/download/TinyDictate.apk)
+   directly from GitHub Releases (both are signed with the same key, so updates work seamlessly).
 2. Open TinyDictate and follow the setup. It downloads your languages, asks for the microphone, and
    turns on the keyboard.
 
