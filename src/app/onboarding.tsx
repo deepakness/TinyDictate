@@ -18,6 +18,11 @@ import { DownloadStatus } from '@/components/DownloadStatus';
 import { Icon, type IconName } from '@/components/Icon';
 import { Button, IconButton, SearchField } from '@/components/ui';
 import {
+  TINYASR_MODEL,
+  filterModelsByLanguage,
+  type AsrModelOption,
+} from '@/data/extraModels';
+import {
   ALL_LANGUAGES,
   POPULAR_LANGUAGES,
   findLanguage,
@@ -32,7 +37,7 @@ import { requestMicrophone } from '@/data/permissions';
 import { useAppState } from '@/state/AppState';
 import { makeStyles, useTheme } from '@/theme';
 
-const STEPS = ['welcome', 'languages', 'microphone', 'keyboard', 'try'] as const;
+const STEPS = ['welcome', 'languages', 'model', 'microphone', 'keyboard', 'try'] as const;
 type Step = (typeof STEPS)[number];
 
 /**
@@ -101,6 +106,7 @@ export default function OnboardingScreen() {
     >
       {step === 'welcome' ? <Welcome {...props} /> : null}
       {step === 'languages' ? <ChooseLanguages {...props} /> : null}
+      {step === 'model' ? <ChooseModel {...props} /> : null}
       {step === 'microphone' ? <Microphone {...props} /> : null}
       {step === 'keyboard' ? <EnableKeyboard {...props} /> : null}
       {step === 'try' ? <TryIt {...props} /> : null}
@@ -173,7 +179,7 @@ function ChooseLanguages({ onNext }: StepProps) {
     <>
       <View style={styles.intro}>
         <Title text="Which languages do you speak?" />
-        <Body text="Pick a few and TinyDictate detects which one you’re using." />
+        <Body text="Pick the ones you use. Auto-detect checks only your chosen languages, never all 75." />
         <SearchField
           value={query}
           onChange={setQuery}
@@ -237,6 +243,156 @@ function LanguageOption({
         size={24}
         color={selected ? colors.accent : colors.border}
       />
+    </Pressable>
+  );
+}
+
+function ChooseModel({ onNext }: StepProps) {
+  const { colors } = useTheme();
+  const styles = useStyles();
+  const {
+    deviceRamGb,
+    languages,
+    settings,
+    installedSherpaIds,
+    selectEngine,
+    downloadSherpaModel,
+  } = useAppState();
+  const [filterCode, setFilterCode] = useState<string>(() => languages[0]?.code ?? 'all');
+  const [pickedId, setPickedId] = useState<string>(settings.activeEngine || TINYASR_MODEL.id);
+
+  const filterChips = useMemo(() => {
+    const items = languages.map((l) => ({ code: l.code, label: l.label }));
+    return [...items, { code: 'all', label: 'All models' }];
+  }, [languages]);
+
+  const options = useMemo(() => filterModelsByLanguage(filterCode), [filterCode]);
+  const pickedModel = options.find((m) => m.id === pickedId) ?? TINYASR_MODEL;
+
+  const selectFilter = (code: string) => {
+    setFilterCode(code);
+    const nextOptions = filterModelsByLanguage(code);
+    if (!nextOptions.some((m) => m.id === pickedId)) {
+      setPickedId(TINYASR_MODEL.id);
+    }
+  };
+
+  const confirm = async () => {
+    const targetId = pickedModel.id;
+    await selectEngine(targetId);
+    if (targetId !== TINYASR_MODEL.id && !installedSherpaIds.includes(targetId)) {
+      downloadSherpaModel(targetId);
+    }
+    onNext();
+  };
+
+  return (
+    <>
+      <View style={styles.intro}>
+        <Title text="Choose a speech model" />
+        <Body text="TinyASR is already downloading as the fast default. You can also pick a specialized model for your language." />
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+          {filterChips.map((chip) => {
+            const active = chip.code === filterCode;
+            return (
+              <Pressable
+                key={chip.code}
+                onPress={() => selectFilter(chip.code)}
+                style={[styles.filterChip, active && styles.filterChipActive]}
+              >
+                <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                  {chip.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      <FlatList
+        contentContainerStyle={styles.modelList}
+        data={options}
+        extraData={pickedId}
+        keyExtractor={(m) => m.id}
+        renderItem={({ item }) => (
+          <OnboardingModelCard
+            model={item}
+            deviceRamGb={deviceRamGb}
+            selected={item.id === pickedId}
+            accentColor={colors.accent}
+            borderColor={colors.border}
+            onPress={() => setPickedId(item.id)}
+          />
+        )}
+        style={styles.flex}
+      />
+
+      <Footer>
+        <Button
+          label={
+            pickedModel.id === TINYASR_MODEL.id
+              ? 'Use TinyASR (Recommended)'
+              : installedSherpaIds.includes(pickedModel.id)
+                ? `Use ${pickedModel.name}`
+                : `Download ${formatBytes(pickedModel.totalBytes)} & continue`
+          }
+          onPress={confirm}
+        />
+      </Footer>
+    </>
+  );
+}
+
+function OnboardingModelCard({
+  model,
+  deviceRamGb,
+  selected,
+  accentColor,
+  borderColor,
+  onPress,
+}: {
+  model: AsrModelOption;
+  deviceRamGb: number;
+  selected: boolean;
+  accentColor: string;
+  borderColor: string;
+  onPress: () => void;
+}) {
+  const styles = useStyles();
+  const isTiny = model.backend === 'tinyasr';
+  const ramTight = model.recommendedMinRamGb > deviceRamGb;
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={[styles.modelCard, selected && styles.modelCardSelected]}
+    >
+      <View style={styles.modelHeader}>
+        <View style={styles.flex}>
+          <Text style={styles.languageName}>{model.name}</Text>
+          <Text style={styles.languageNative}>
+            {model.provider} · {model.languageSummary}
+          </Text>
+        </View>
+        <Icon
+          name={selected ? 'checkmark-circle' : 'ellipse-outline'}
+          size={24}
+          color={selected ? accentColor : borderColor}
+        />
+      </View>
+      <View style={styles.modelBadges}>
+        <Text style={styles.modelBadge}>Speed: {model.speed}</Text>
+        <Text style={styles.modelBadge}>Accuracy: {model.accuracy}</Text>
+        <Text style={styles.modelBadge}>{isTiny ? '~35 MB/pack' : formatBytes(model.totalBytes)}</Text>
+        <Text style={styles.modelBadge}>{model.mode}</Text>
+        {model.builtInAutoDetect ? <Text style={styles.modelBadge}>Built-in auto-detect</Text> : null}
+      </View>
+      {ramTight ? (
+        <Text style={styles.ramHint}>
+          Needs ~{model.recommendedMinRamGb} GB RAM (this phone: ~{deviceRamGb} GB)
+        </Text>
+      ) : null}
     </Pressable>
   );
 }
@@ -496,6 +652,40 @@ const useStyles = makeStyles((c) => ({
   languageSelected: { backgroundColor: c.accentSoft },
   languageName: { color: c.text, fontSize: 16, fontWeight: '500' },
   languageNative: { color: c.textMuted, fontSize: 14 },
+  filterRow: { gap: 8, paddingVertical: 2 },
+  filterChip: {
+    height: 34,
+    paddingHorizontal: 14,
+    borderRadius: 17,
+    backgroundColor: c.sunken,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterChipActive: { backgroundColor: c.accent },
+  filterChipText: { color: c.textMuted, fontSize: 13, fontWeight: '500' },
+  filterChipTextActive: { color: c.onAccent },
+  modelList: { paddingHorizontal: 16, paddingBottom: 12, gap: 10 },
+  modelCard: {
+    backgroundColor: c.surface,
+    borderRadius: 16,
+    padding: 14,
+    gap: 8,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  modelCardSelected: { backgroundColor: c.accentSoft, borderColor: c.accent },
+  modelHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  modelBadges: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  modelBadge: {
+    color: c.textMuted,
+    backgroundColor: c.sunken,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  ramHint: { color: c.danger, fontSize: 12 },
   step: { flexGrow: 1, padding: 24, gap: 16 },
   badge: {
     width: 64,

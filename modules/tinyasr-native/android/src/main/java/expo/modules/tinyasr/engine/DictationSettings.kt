@@ -6,40 +6,55 @@ import android.content.SharedPreferences
 data class DictationSettings(
   val activePackFile: String = "en-ru-uk.tzf",
   val activeLanguage: String = "auto",
+  val activeEngine: String = ENGINE_TINYASR,
+  val fileEngine: String = ENGINE_AUTO,
   val autoStartListening: Boolean = true,
   val autoSwitchBack: Boolean = false,
   val autoStopOnSilence: Boolean = true,
+  val autoSwitchLanguageMidDictation: Boolean = true,
   val beamWidth: Int = 4,
   val enableParagraphs: Boolean = true,
   val hapticFeedback: Boolean = true,
   val idleUnloadSeconds: Int = 60,
   val onboardingCompleted: Boolean = false,
   val themeMode: String = "system",
-  val preferredLanguages: List<String> = emptyList()
+  val preferredLanguages: List<String> = emptyList(),
+  val lastDetectedLanguage: String = "",
+  val customWords: String = ""
 ) {
   fun toMap(): Map<String, Any> = mapOf(
     "activePackFile" to activePackFile,
     "activeLanguage" to activeLanguage,
+    "activeEngine" to activeEngine,
+    "fileEngine" to fileEngine,
     "autoStartListening" to autoStartListening,
     "autoSwitchBack" to autoSwitchBack,
     "autoStopOnSilence" to autoStopOnSilence,
+    "autoSwitchLanguageMidDictation" to autoSwitchLanguageMidDictation,
     "beamWidth" to beamWidth,
     "enableParagraphs" to enableParagraphs,
     "hapticFeedback" to hapticFeedback,
     "idleUnloadSeconds" to idleUnloadSeconds,
     "onboardingCompleted" to onboardingCompleted,
     "themeMode" to themeMode,
-    "preferredLanguages" to preferredLanguages
+    "preferredLanguages" to preferredLanguages,
+    "lastDetectedLanguage" to lastDetectedLanguage,
+    "customWords" to customWords
   )
 
   companion object {
     const val LANG_AUTO = "auto"
+    const val ENGINE_TINYASR = "tinyasr"
+    const val ENGINE_AUTO = "auto"
     private const val PREFS_NAME = "tinydictate_prefs"
     private const val KEY_ACTIVE_PACK = "active_pack_file"
     private const val KEY_ACTIVE_LANG = "active_language"
+    private const val KEY_ACTIVE_ENGINE = "active_engine"
+    private const val KEY_FILE_ENGINE = "file_engine"
     private const val KEY_AUTO_START = "auto_start_listening"
     private const val KEY_AUTO_SWITCH_BACK = "auto_switch_back"
     private const val KEY_AUTO_STOP_SILENCE = "auto_stop_on_silence"
+    private const val KEY_AUTO_SWITCH_MID = "auto_switch_language_mid_dictation"
     private const val KEY_BEAM_WIDTH = "beam_width"
     private const val KEY_ENABLE_PARAGRAPHS = "enable_paragraphs"
     private const val KEY_HAPTIC = "haptic_feedback"
@@ -47,6 +62,8 @@ data class DictationSettings(
     private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
     private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_PREFERRED_LANGUAGES = "preferred_languages"
+    private const val KEY_LAST_DETECTED_LANG = "last_detected_language"
+    private const val KEY_CUSTOM_WORDS = "custom_words"
 
     private fun prefs(context: Context): SharedPreferences =
       context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -67,16 +84,21 @@ data class DictationSettings(
       return DictationSettings(
         activePackFile = p.getString(KEY_ACTIVE_PACK, "en-ru-uk.tzf") ?: "en-ru-uk.tzf",
         activeLanguage = p.getString(KEY_ACTIVE_LANG, LANG_AUTO) ?: LANG_AUTO,
+        activeEngine = p.getString(KEY_ACTIVE_ENGINE, ENGINE_TINYASR) ?: ENGINE_TINYASR,
+        fileEngine = p.getString(KEY_FILE_ENGINE, ENGINE_AUTO) ?: ENGINE_AUTO,
         autoStartListening = p.getBoolean(KEY_AUTO_START, true),
         autoSwitchBack = p.getBoolean(KEY_AUTO_SWITCH_BACK, false),
         autoStopOnSilence = p.getBoolean(KEY_AUTO_STOP_SILENCE, true),
+        autoSwitchLanguageMidDictation = p.getBoolean(KEY_AUTO_SWITCH_MID, true),
         beamWidth = p.getInt(KEY_BEAM_WIDTH, 4).coerceIn(1, 8),
         enableParagraphs = p.getBoolean(KEY_ENABLE_PARAGRAPHS, true),
         hapticFeedback = p.getBoolean(KEY_HAPTIC, true),
         idleUnloadSeconds = p.getInt(KEY_IDLE_UNLOAD, 60).coerceIn(15, 600),
         onboardingCompleted = p.getBoolean(KEY_ONBOARDING_COMPLETED, false),
         themeMode = normalizeThemeMode(p.getString(KEY_THEME_MODE, "system")),
-        preferredLanguages = parseList(p.getString(KEY_PREFERRED_LANGUAGES, ""))
+        preferredLanguages = parseList(p.getString(KEY_PREFERRED_LANGUAGES, "")),
+        lastDetectedLanguage = p.getString(KEY_LAST_DETECTED_LANG, "") ?: "",
+        customWords = p.getString(KEY_CUSTOM_WORDS, "") ?: ""
       )
     }
 
@@ -90,9 +112,13 @@ data class DictationSettings(
       val next = current.copy(
         activePackFile = (patch["activePackFile"] as? String) ?: current.activePackFile,
         activeLanguage = (patch["activeLanguage"] as? String) ?: current.activeLanguage,
+        activeEngine = (patch["activeEngine"] as? String)?.ifBlank { ENGINE_TINYASR } ?: current.activeEngine,
+        fileEngine = (patch["fileEngine"] as? String)?.ifBlank { ENGINE_AUTO } ?: current.fileEngine,
         autoStartListening = (patch["autoStartListening"] as? Boolean) ?: current.autoStartListening,
         autoSwitchBack = (patch["autoSwitchBack"] as? Boolean) ?: current.autoSwitchBack,
         autoStopOnSilence = (patch["autoStopOnSilence"] as? Boolean) ?: current.autoStopOnSilence,
+        autoSwitchLanguageMidDictation = (patch["autoSwitchLanguageMidDictation"] as? Boolean)
+          ?: current.autoSwitchLanguageMidDictation,
         beamWidth = ((patch["beamWidth"] as? Number)?.toInt() ?: current.beamWidth).coerceIn(1, 8),
         enableParagraphs = (patch["enableParagraphs"] as? Boolean) ?: current.enableParagraphs,
         hapticFeedback = (patch["hapticFeedback"] as? Boolean) ?: current.hapticFeedback,
@@ -104,14 +130,19 @@ data class DictationSettings(
         } else {
           current.themeMode
         },
-        preferredLanguages = patchedPreferred
+        preferredLanguages = patchedPreferred,
+        lastDetectedLanguage = (patch["lastDetectedLanguage"] as? String) ?: current.lastDetectedLanguage,
+        customWords = (patch["customWords"] as? String) ?: current.customWords
       )
       prefs(context).edit()
         .putString(KEY_ACTIVE_PACK, next.activePackFile)
         .putString(KEY_ACTIVE_LANG, next.activeLanguage)
+        .putString(KEY_ACTIVE_ENGINE, next.activeEngine)
+        .putString(KEY_FILE_ENGINE, next.fileEngine)
         .putBoolean(KEY_AUTO_START, next.autoStartListening)
         .putBoolean(KEY_AUTO_SWITCH_BACK, next.autoSwitchBack)
         .putBoolean(KEY_AUTO_STOP_SILENCE, next.autoStopOnSilence)
+        .putBoolean(KEY_AUTO_SWITCH_MID, next.autoSwitchLanguageMidDictation)
         .putInt(KEY_BEAM_WIDTH, next.beamWidth)
         .putBoolean(KEY_ENABLE_PARAGRAPHS, next.enableParagraphs)
         .putBoolean(KEY_HAPTIC, next.hapticFeedback)
@@ -119,6 +150,8 @@ data class DictationSettings(
         .putBoolean(KEY_ONBOARDING_COMPLETED, next.onboardingCompleted)
         .putString(KEY_THEME_MODE, next.themeMode)
         .putString(KEY_PREFERRED_LANGUAGES, next.preferredLanguages.joinToString(","))
+        .putString(KEY_LAST_DETECTED_LANG, next.lastDetectedLanguage)
+        .putString(KEY_CUSTOM_WORDS, next.customWords)
         .apply()
       return next
     }

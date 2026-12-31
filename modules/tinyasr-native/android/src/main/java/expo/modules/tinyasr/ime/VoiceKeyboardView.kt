@@ -55,6 +55,7 @@ internal class VoiceKeyboardView(
   interface Actions {
     fun onMic()
     fun onLanguage()
+    fun onCycleLanguage()
     fun onSettings()
     fun onUndo()
     fun onSwitchKeyboard()
@@ -113,6 +114,11 @@ internal class VoiceKeyboardView(
         marginStart = dp(2)
       })
       tap { actions.onLanguage() }
+      setOnLongClickListener {
+        actions.onKeyFeedback(it)
+        actions.onCycleLanguage()
+        true
+      }
     }
     undoButton = LinearLayout(context).apply {
       gravity = Gravity.CENTER_VERTICAL

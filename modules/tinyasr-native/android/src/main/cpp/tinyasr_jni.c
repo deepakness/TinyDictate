@@ -293,6 +293,28 @@ Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeSessionFinish(
 }
 
 JNIEXPORT void JNICALL
+Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeSessionSetContext(
+    JNIEnv *env,
+    jclass clazz,
+    jlong session_ptr,
+    jstring j_title,
+    jstring j_description,
+    jstring j_caption,
+    jfloat score
+) {
+    (void)clazz;
+    tinyasr_session *session = (tinyasr_session *)(uintptr_t)session_ptr;
+    if (session == NULL) return;
+    const char *title = j_title != NULL ? (*env)->GetStringUTFChars(env, j_title, NULL) : NULL;
+    const char *desc = j_description != NULL ? (*env)->GetStringUTFChars(env, j_description, NULL) : NULL;
+    const char *caption = j_caption != NULL ? (*env)->GetStringUTFChars(env, j_caption, NULL) : NULL;
+    tinyasr_session_set_context(session, title, desc, caption, score);
+    if (title != NULL) (*env)->ReleaseStringUTFChars(env, j_title, title);
+    if (desc != NULL) (*env)->ReleaseStringUTFChars(env, j_description, desc);
+    if (caption != NULL) (*env)->ReleaseStringUTFChars(env, j_caption, caption);
+}
+
+JNIEXPORT void JNICALL
 Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeSessionFree(
     JNIEnv *env,
     jclass clazz,
@@ -303,6 +325,145 @@ Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeSessionFree(
     tinyasr_session *session = (tinyasr_session *)(uintptr_t)session_ptr;
     if (session != NULL) {
         tinyasr_session_free(session);
+    }
+}
+
+JNIEXPORT jlong JNICALL
+Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeFileNew(
+    JNIEnv *env,
+    jclass clazz,
+    jlong model_ptr,
+    jstring j_lang,
+    jint beam
+) {
+    (void)clazz;
+    const tinyasr_models *models = (const tinyasr_models *)(uintptr_t)model_ptr;
+    if (models == NULL || j_lang == NULL) {
+        throw_runtime_exception(env, "Model pointer or language is null");
+        return 0;
+    }
+    const char *lang = (*env)->GetStringUTFChars(env, j_lang, NULL);
+    char err[512];
+    err[0] = '\0';
+    tinyasr_file *file = tinyasr_file_new(
+        models,
+        lang,
+        (uint32_t)(beam >= 0 ? beam : 0),
+        err,
+        sizeof(err)
+    );
+    (*env)->ReleaseStringUTFChars(env, j_lang, lang);
+    if (file == NULL) {
+        throw_runtime_exception(env, err[0] != '\0' ? err : "tinyasr_file_new failed");
+        return 0;
+    }
+    return (jlong)(uintptr_t)file;
+}
+
+JNIEXPORT void JNICALL
+Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeFileSetContext(
+    JNIEnv *env,
+    jclass clazz,
+    jlong file_ptr,
+    jstring j_title,
+    jstring j_description,
+    jstring j_caption,
+    jfloat score
+) {
+    (void)clazz;
+    tinyasr_file *file = (tinyasr_file *)(uintptr_t)file_ptr;
+    if (file == NULL) return;
+    const char *title = j_title != NULL ? (*env)->GetStringUTFChars(env, j_title, NULL) : NULL;
+    const char *desc = j_description != NULL ? (*env)->GetStringUTFChars(env, j_description, NULL) : NULL;
+    const char *caption = j_caption != NULL ? (*env)->GetStringUTFChars(env, j_caption, NULL) : NULL;
+    tinyasr_file_set_context(file, title, desc, caption, score);
+    if (title != NULL) (*env)->ReleaseStringUTFChars(env, j_title, title);
+    if (desc != NULL) (*env)->ReleaseStringUTFChars(env, j_description, desc);
+    if (caption != NULL) (*env)->ReleaseStringUTFChars(env, j_caption, caption);
+}
+
+JNIEXPORT void JNICALL
+Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeFilePush(
+    JNIEnv *env,
+    jclass clazz,
+    jlong file_ptr,
+    jfloatArray j_pcm,
+    jint length
+) {
+    (void)clazz;
+    tinyasr_file *file = (tinyasr_file *)(uintptr_t)file_ptr;
+    if (file == NULL || j_pcm == NULL || length <= 0) return;
+    jsize arr_len = (*env)->GetArrayLength(env, j_pcm);
+    size_t n = (size_t)(length < arr_len ? length : arr_len);
+    jfloat *pcm = (*env)->GetFloatArrayElements(env, j_pcm, NULL);
+    if (pcm == NULL) return;
+    tinyasr_file_push(file, pcm, n);
+    (*env)->ReleaseFloatArrayElements(env, j_pcm, pcm, JNI_ABORT);
+}
+
+JNIEXPORT void JNICALL
+Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeFileFinish(
+    JNIEnv *env,
+    jclass clazz,
+    jlong file_ptr
+) {
+    (void)env;
+    (void)clazz;
+    tinyasr_file *file = (tinyasr_file *)(uintptr_t)file_ptr;
+    if (file != NULL) {
+        tinyasr_file_finish(file);
+    }
+}
+
+JNIEXPORT jstring JNICALL
+Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeFileNext(
+    JNIEnv *env,
+    jclass clazz,
+    jlong file_ptr
+) {
+    (void)clazz;
+    tinyasr_file *file = (tinyasr_file *)(uintptr_t)file_ptr;
+    if (file == NULL) return NULL;
+    const char *piece = tinyasr_file_next(file);
+    if (piece == NULL) return NULL;
+    return (*env)->NewStringUTF(env, piece);
+}
+
+JNIEXPORT jfloat JNICALL
+Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeFileProgress(
+    JNIEnv *env,
+    jclass clazz,
+    jlong file_ptr
+) {
+    (void)env;
+    (void)clazz;
+    const tinyasr_file *file = (const tinyasr_file *)(uintptr_t)file_ptr;
+    return (jfloat)tinyasr_file_progress(file);
+}
+
+JNIEXPORT jfloat JNICALL
+Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeFilePosition(
+    JNIEnv *env,
+    jclass clazz,
+    jlong file_ptr
+) {
+    (void)env;
+    (void)clazz;
+    const tinyasr_file *file = (const tinyasr_file *)(uintptr_t)file_ptr;
+    return (jfloat)tinyasr_file_position(file);
+}
+
+JNIEXPORT void JNICALL
+Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeFileFree(
+    JNIEnv *env,
+    jclass clazz,
+    jlong file_ptr
+) {
+    (void)env;
+    (void)clazz;
+    tinyasr_file *file = (tinyasr_file *)(uintptr_t)file_ptr;
+    if (file != NULL) {
+        tinyasr_file_free(file);
     }
 }
 
@@ -559,6 +720,37 @@ Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeLidDetect(
     char formatted[96];
     snprintf(formatted, sizeof(formatted), "%s:%.4f", lang_out, prob);
     return (*env)->NewStringUTF(env, formatted);
+}
+
+JNIEXPORT jint JNICALL
+Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeLidSpeechSamples(
+    JNIEnv *env,
+    jclass clazz,
+    jlong lid_ptr,
+    jfloatArray j_pcm,
+    jint length
+) {
+    (void)clazz;
+    const TinylidModel *lid = (const TinylidModel *)(uintptr_t)lid_ptr;
+    if (lid == NULL || j_pcm == NULL || length <= 0) {
+        return -1;
+    }
+    jsize arr_len = (*env)->GetArrayLength(env, j_pcm);
+    size_t n = (size_t)(length < arr_len ? length : arr_len);
+    jfloat *pcm = (*env)->GetFloatArrayElements(env, j_pcm, NULL);
+    if (pcm == NULL) {
+        return -1;
+    }
+    float *scratch = (float *)malloc(n * sizeof(float));
+    if (scratch == NULL) {
+        (*env)->ReleaseFloatArrayElements(env, j_pcm, pcm, JNI_ABORT);
+        return -1;
+    }
+    int64_t speech_samples = tinylid_speech(lid, pcm, n, scratch);
+    free(scratch);
+    (*env)->ReleaseFloatArrayElements(env, j_pcm, pcm, JNI_ABORT);
+    if (speech_samples < 0) return -1;
+    return (jint)(speech_samples > (int64_t)n ? (int64_t)n : speech_samples);
 }
 
 JNIEXPORT void JNICALL

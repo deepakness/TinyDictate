@@ -48,7 +48,7 @@ export function LanguageSheet({ open, onClose }: { open: boolean; onClose: () =>
             {available.length > 1 ? (
               <Row
                 title="Auto-detect"
-                detail="Listens for all your languages"
+                detail={`Detects only across your ${available.length} chosen languages`}
                 selected={auto}
                 trailing={auto ? check : null}
                 onPress={() => pick('auto')}
@@ -77,6 +77,14 @@ export function LanguageSheet({ open, onClose }: { open: boolean; onClose: () =>
               onPress={() => {
                 onClose();
                 router.push('/languages');
+              }}
+            />
+            <Row
+              icon="hardware-chip-outline"
+              title="Choose speech model"
+              onPress={() => {
+                onClose();
+                router.push('/models');
               }}
             />
           </ScrollView>

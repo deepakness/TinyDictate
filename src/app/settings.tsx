@@ -2,10 +2,12 @@ import { getNativeModule } from '@native';
 import type { ThemeMode } from '@native';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
-import { Linking, ScrollView, Text } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Linking, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Chevron, Row, Section, Segmented, SwitchRow } from '@/components/ui';
+import { findAsrModel } from '@/data/extraModels';
 import { useAppState } from '@/state/AppState';
 import { makeStyles, useTheme } from '@/theme';
 
@@ -32,6 +34,39 @@ export default function SettingsScreen() {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const { settings, setup, languages, updateSettings } = useAppState();
+  const [customWordsDraft, setCustomWordsDraft] = useState(settings.customWords);
+  const savedCustomWordsRef = useRef(settings.customWords);
+  const draftCustomWordsRef = useRef(customWordsDraft);
+  const updateSettingsRef = useRef(updateSettings);
+  const activeModel = findAsrModel(settings.activeEngine);
+
+  useEffect(() => {
+    savedCustomWordsRef.current = settings.customWords;
+  }, [settings.customWords]);
+
+  useEffect(() => {
+    draftCustomWordsRef.current = customWordsDraft;
+    updateSettingsRef.current = updateSettings;
+  }, [customWordsDraft, updateSettings]);
+
+  // Debounced auto-save while typing so back gestures never lose unsaved custom words
+  useEffect(() => {
+    if (customWordsDraft === savedCustomWordsRef.current) return;
+    const timer = setTimeout(() => {
+      savedCustomWordsRef.current = customWordsDraft;
+      updateSettingsRef.current({ customWords: customWordsDraft });
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [customWordsDraft]);
+
+  // Flush any pending edit immediately on unmount (e.g. fast back swipe)
+  useEffect(() => {
+    return () => {
+      if (draftCustomWordsRef.current !== savedCustomWordsRef.current) {
+        updateSettingsRef.current({ customWords: draftCustomWordsRef.current });
+      }
+    };
+  }, []);
 
   return (
     <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}>
@@ -41,6 +76,18 @@ export default function SettingsScreen() {
           detail={languages.map((l) => l.label).join(', ') || 'None yet'}
           trailing={<Chevron />}
           onPress={() => router.push('/languages')}
+        />
+        <Row
+          title="Speech models"
+          detail={activeModel?.name ?? 'TinyASR (Default)'}
+          trailing={<Chevron />}
+          onPress={() => router.push('/models')}
+        />
+        <Row
+          title="Transcribe audio file"
+          detail="Upload or share voice notes and recordings (offline, no size limit)"
+          trailing={<Chevron />}
+          onPress={() => router.push('/transcribe')}
         />
       </Section>
 
@@ -79,6 +126,14 @@ export default function SettingsScreen() {
           onChange={(autoStopOnSilence) => updateSettings({ autoStopOnSilence })}
         />
         <SwitchRow
+          title="Switch languages between sentences"
+          detail="Re-check spoken language after pauses when Auto-detect is on"
+          value={settings.autoSwitchLanguageMidDictation}
+          onChange={(autoSwitchLanguageMidDictation) =>
+            updateSettings({ autoSwitchLanguageMidDictation })
+          }
+        />
+        <SwitchRow
           title="Higher accuracy"
           detail="Turn off if your phone feels slow"
           value={settings.beamWidth > 1}
@@ -89,6 +144,28 @@ export default function SettingsScreen() {
           value={settings.enableParagraphs}
           onChange={(enableParagraphs) => updateSettings({ enableParagraphs })}
         />
+        <View style={styles.customWordsBox}>
+          <Text style={styles.customWordsTitle}>Custom words</Text>
+          <Text style={styles.customWordsHint}>
+            Names, acronyms or jargon (comma separated) to help recognition
+          </Text>
+          <TextInput
+            accessibilityLabel="Custom words"
+            multiline
+            onBlur={() => {
+              if (customWordsDraft !== savedCustomWordsRef.current) {
+                savedCustomWordsRef.current = customWordsDraft;
+                updateSettings({ customWords: customWordsDraft });
+              }
+            }}
+            onChangeText={setCustomWordsDraft}
+            placeholder="e.g. TinyDictate, Kubernetes, Deepak"
+            placeholderTextColor={colors.textMuted}
+            selectionColor={colors.accent}
+            style={styles.customWordsInput}
+            value={customWordsDraft}
+          />
+        </View>
         <Segmented
           label="Stay ready after dictating"
           options={KEEP_READY}
@@ -139,7 +216,7 @@ export default function SettingsScreen() {
 
       <Text style={styles.version}>
         TinyDictate {Constants.expoConfig?.version}
-        {'\n'}Speech recognition by TinyASR
+        {'\n'}Speech recognition by TinyASR & Sherpa-ONNX
       </Text>
     </ScrollView>
   );
@@ -147,6 +224,18 @@ export default function SettingsScreen() {
 
 const useStyles = makeStyles((c) => ({
   content: { paddingHorizontal: 16, paddingTop: 4, gap: 24 },
+  customWordsBox: { paddingHorizontal: 16, paddingVertical: 10, gap: 6 },
+  customWordsTitle: { color: c.text, fontSize: 16 },
+  customWordsHint: { color: c.textMuted, fontSize: 13, lineHeight: 18 },
+  customWordsInput: {
+    minHeight: 44,
+    borderRadius: 12,
+    backgroundColor: c.sunken,
+    color: c.text,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+  },
   note: {
     color: c.textMuted,
     fontSize: 14,

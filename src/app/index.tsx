@@ -9,6 +9,7 @@ import { Icon, type IconName } from '@/components/Icon';
 import { LanguageSheet } from '@/components/LanguageSheet';
 import { MicDock } from '@/components/MicDock';
 import { Chevron, IconButton, Row } from '@/components/ui';
+import { findAsrModel } from '@/data/extraModels';
 import { languageLabel } from '@/data/languages';
 import { requestMicrophone } from '@/data/permissions';
 import { useAppState } from '@/state/AppState';
@@ -76,7 +77,14 @@ function Dictate() {
             <Icon name="chevron-down" size={16} color={colors.textMuted} />
           </Pressable>
         </View>
-        <IconButton icon="settings-outline" label="Settings" onPress={() => router.push('/settings')} />
+        <View style={styles.headerActions}>
+          <IconButton
+            icon="document-text-outline"
+            label="Transcribe audio file"
+            onPress={() => router.push('/transcribe')}
+          />
+          <IconButton icon="settings-outline" label="Settings" onPress={() => router.push('/settings')} />
+        </View>
       </View>
 
       <ScrollView
@@ -113,6 +121,9 @@ function Dictate() {
             </Text>
             <Text style={styles.emptyText}>
               Your words appear here. Nothing you say leaves this phone.
+              {settings.activeEngine !== 'tinyasr'
+                ? `\nUsing ${findAsrModel(settings.activeEngine)?.name ?? settings.activeEngine}.`
+                : ''}
             </Text>
           </View>
         )}
@@ -179,6 +190,7 @@ const useStyles = makeStyles((c) => ({
     paddingRight: 10,
     height: 60,
   },
+  headerActions: { flexDirection: 'row', alignItems: 'center' },
   chipClip: { flexShrink: 1, borderRadius: 20, overflow: 'hidden', backgroundColor: c.sunken },
   chip: {
     flexDirection: 'row',

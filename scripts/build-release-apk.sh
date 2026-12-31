@@ -30,6 +30,7 @@ rm -f "${OUT}" # so a failed build cannot leave an old file that looks new
 if [ ! -f modules/tinyasr-native/android/src/main/cpp/prebuilt/arm64-v8a/libtinyasr.a ]; then
   bash scripts/build-tinyasr-android.sh arm64-v8a
 fi
+bash scripts/fetch-sherpa-onnx-aar.sh
 
 if [ -n "${TINYDICTATE_STORE_FILE:-}" ]; then
   # Passed through the environment so passwords never show up in the process list.

@@ -6,7 +6,10 @@ import {
   type InstalledModel,
   type ModelDownloadProgressEvent,
   type SetupStatus,
+  type SharedAudioEvent,
+  type SherpaDownloadProgressEvent,
 } from '@native';
+import { router } from 'expo-router';
 import {
   createContext,
   useCallback,
@@ -19,6 +22,7 @@ import {
 } from 'react';
 import { AppState as NativeAppState } from 'react-native';
 
+import { findAsrModel } from '@/data/extraModels';
 import {
   LID_FILE,
   VAD_FILE,
@@ -28,7 +32,7 @@ import {
   type DownloadItem,
   type Language,
 } from '@/data/languages';
-import { getDownloadUrl } from '@/data/modelCatalog';
+import { CORE_ASSETS, getDownloadUrl } from '@/data/modelCatalog';
 
 export interface Download extends DownloadItem {
   status: 'queued' | 'active' | 'failed';
@@ -36,12 +40,24 @@ export interface Download extends DownloadItem {
   progress: number;
 }
 
+export interface SherpaDownloadState {
+  modelId: string;
+  status: 'active' | 'failed';
+  progress: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  error?: string;
+}
+
 export const DEFAULT_SETTINGS: DictationSettings = {
   activePackFile: 'en-ru-uk.tzf',
   activeLanguage: 'auto',
+  activeEngine: 'tinyasr',
+  fileEngine: 'auto',
   autoStartListening: true,
   autoSwitchBack: false,
   autoStopOnSilence: true,
+  autoSwitchLanguageMidDictation: true,
   beamWidth: 4,
   enableParagraphs: true,
   hapticFeedback: true,
@@ -49,6 +65,8 @@ export const DEFAULT_SETTINGS: DictationSettings = {
   onboardingCompleted: false,
   themeMode: 'system',
   preferredLanguages: [],
+  lastDetectedLanguage: '',
+  customWords: '',
 };
 
 /** Keeps the old object when nothing changed, so frequent refreshes do not re-render the app. */
@@ -59,12 +77,17 @@ const keepIfSame =
 
 interface AppStateValue {
   ready: boolean;
+  deviceRamGb: number;
   settings: DictationSettings;
   setup: SetupStatus | null;
   /** The user's languages, including ones that are still downloading. */
   languages: Language[];
   installedFiles: string[];
-  /** At least one language can be dictated right now. */
+  installedSherpaModels: InstalledModel[];
+  installedSherpaIds: string[];
+  partialSherpaModels: InstalledModel[];
+  sherpaDownloads: Record<string, SherpaDownloadState>;
+  /** At least one language or Sherpa model can be dictated right now. */
   canDictate: boolean;
   hasAutoDetect: boolean;
   downloads: Download[];
@@ -77,6 +100,10 @@ interface AppStateValue {
   addLanguage: (language: Language) => Promise<void>;
   removeLanguage: (language: Language) => Promise<void>;
   selectLanguage: (language: Language | 'auto') => Promise<void>;
+  selectEngine: (engineId: string) => Promise<void>;
+  downloadSherpaModel: (modelId: string) => Promise<void>;
+  cancelSherpaDownload: (modelId: string) => void;
+  deleteSherpaModel: (modelId: string) => Promise<void>;
   /** Downloads whatever the chosen languages still need. Also used to retry. */
   resumeDownloads: () => void;
 }
@@ -91,9 +118,13 @@ export function useAppState(): AppStateValue {
 
 export function AppStateProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
+  const [deviceRamGb, setDeviceRamGb] = useState(6);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [setup, setSetup] = useState<SetupStatus | null>(null);
   const [models, setModels] = useState<InstalledModel[]>([]);
+  const [installedSherpaModels, setInstalledSherpaModels] = useState<InstalledModel[]>([]);
+  const [partialSherpaModels, setPartialSherpaModels] = useState<InstalledModel[]>([]);
+  const [sherpaDownloads, setSherpaDownloads] = useState<Record<string, SherpaDownloadState>>({});
   const [downloads, setDownloads] = useState<Download[]>([]);
   const [finishedBytes, setFinishedBytes] = useState(0);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -102,14 +133,20 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     if (isNativeModuleAvailable) {
       const native = getNativeModule();
       try {
-        const [nextSetup, nextModels, nextSettings] = await Promise.all([
+        const [nextSetup, nextModels, nextSherpa, nextPartial, nextSettings, info] = await Promise.all([
           native.getSetupStatus(),
           native.getInstalledModels(),
+          native.getInstalledSherpaModels(),
+          native.getPartialSherpaModels(),
           native.getSettings(),
+          native.getEngineInfo(),
         ]);
         setSetup(keepIfSame<SetupStatus | null>(nextSetup));
         setModels(keepIfSame(nextModels));
+        setInstalledSherpaModels(keepIfSame(nextSherpa));
+        setPartialSherpaModels(keepIfSame(nextPartial));
         setSettings(keepIfSame(nextSettings));
+        if (info.deviceRamGb > 0) setDeviceRamGb(info.deviceRamGb);
       } catch (error) {
         console.warn('Could not read the app state', error);
       }
@@ -118,13 +155,30 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    // Permissions and keyboard settings change outside the app, so look again on every return.
-    const subscription = NativeAppState.addEventListener('change', (state) => {
-      if (state === 'active') refresh();
+    const checkSharedAudio = () => {
+      if (!isNativeModuleAvailable) return;
+      const uri = getNativeModule().consumePendingSharedAudio();
+      if (uri) {
+        router.push({ pathname: '/transcribe', params: { uri } });
+      }
+    };
+
+    const appSub = NativeAppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        refresh();
+        checkSharedAudio();
+      }
     });
+    const shareSub = addTinyAsrListener<SharedAudioEvent>('onSharedAudioReceived', () => {
+      checkSharedAudio();
+    });
+
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial load from native storage
-    refresh();
-    return () => subscription.remove();
+    refresh().then(checkSharedAudio);
+    return () => {
+      appSub.remove();
+      shareSub.remove();
+    };
   }, [refresh]);
 
   const updateSettings = useCallback(async (patch: Partial<DictationSettings>) => {
@@ -132,7 +186,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     if (isNativeModuleAvailable) setSettings(await getNativeModule().updateSettings(patch));
   }, []);
 
-  // Downloads run one at a time. The ref is the queue; the state mirrors it for rendering.
+  // TinyASR downloads run one at a time. The ref is the queue; the state mirrors it for rendering.
   const queue = useRef<Download[]>([]);
   const working = useRef(false);
   const publish = useCallback((next: Download[]) => {
@@ -146,11 +200,28 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
-    const subscription = addTinyAsrListener<ModelDownloadProgressEvent>(
-      'onModelDownloadProgress',
-      ({ fileName, progress }) => patchDownload(fileName, { progress })
-    );
-    return () => subscription.remove();
+    const subs = [
+      addTinyAsrListener<ModelDownloadProgressEvent>(
+        'onModelDownloadProgress',
+        ({ fileName, progress }) => patchDownload(fileName, { progress })
+      ),
+      addTinyAsrListener<SherpaDownloadProgressEvent>(
+        'onSherpaDownloadProgress',
+        ({ modelId, downloadedBytes, totalBytes, progress }) => {
+          setSherpaDownloads((prev) => ({
+            ...prev,
+            [modelId]: {
+              modelId,
+              status: 'active',
+              progress,
+              downloadedBytes,
+              totalBytes,
+            },
+          }));
+        }
+      ),
+    ];
+    return () => subs.forEach((s) => s.remove());
   }, [patchDownload]);
 
   const runQueue = useCallback(async () => {
@@ -167,7 +238,6 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         setModels(await native.getInstalledModels());
         publish(queue.current.filter((d) => d.file !== file));
       } catch (error) {
-        // Cancelled downloads have already left the queue, so this leaves them alone.
         if (queue.current.some((d) => d.file === file)) {
           patchDownload(file, { status: 'failed', progress: 0 });
           setDownloadError(error instanceof Error ? error.message : 'Download failed');
@@ -193,7 +263,25 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [models, publish, runQueue]
   );
 
+  const ensureVadDownloaded = useCallback(() => {
+    const installed = models.map((m) => m.fileName);
+    if (installed.includes(VAD_FILE)) return;
+    const vadAsset = CORE_ASSETS.find((a) => a.file === VAD_FILE);
+    if (!vadAsset) return;
+    const running = queue.current.filter((d) => d.status !== 'failed');
+    if (running.some((d) => d.file === VAD_FILE)) return;
+    publish([
+      ...running,
+      { file: vadAsset.file, gzFile: vadAsset.gzFile, bytes: vadAsset.compressedBytes, status: 'queued', progress: 0 },
+    ]);
+    runQueue();
+  }, [models, publish, runQueue]);
+
   const installedFiles = useMemo(() => models.map((m) => m.fileName), [models]);
+  const installedSherpaIds = useMemo(
+    () => installedSherpaModels.map((m) => m.fileName),
+    [installedSherpaModels]
+  );
   const languages = useMemo(
     () => resolveUserLanguages(installedFiles, settings.preferredLanguages),
     [installedFiles, settings.preferredLanguages]
@@ -264,6 +352,90 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [downloadFor, languages, updateSettings]
   );
 
+  const selectEngine = useCallback(
+    async (engineId: string) => {
+      await updateSettings({ activeEngine: engineId, fileEngine: 'auto' });
+    },
+    [updateSettings]
+  );
+
+  const downloadSherpaModel = useCallback(
+    async (modelId: string) => {
+      if (!isNativeModuleAvailable) return;
+      ensureVadDownloaded();
+      const spec = findAsrModel(modelId);
+      setSherpaDownloads((prev) => ({
+        ...prev,
+        [modelId]: {
+          modelId,
+          status: 'active',
+          progress: 0,
+          downloadedBytes: 0,
+          totalBytes: spec?.totalBytes ?? 0,
+        },
+      }));
+      try {
+        await getNativeModule().downloadSherpaModel(modelId);
+        setSherpaDownloads((prev) => {
+          const next = { ...prev };
+          delete next[modelId];
+          return next;
+        });
+        await refresh();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Download failed';
+        if (message.toLowerCase().includes('cancelled')) {
+          setSherpaDownloads((prev) => {
+            const next = { ...prev };
+            delete next[modelId];
+            return next;
+          });
+        } else {
+          setSherpaDownloads((prev) => ({
+            ...prev,
+            [modelId]: {
+              modelId,
+              status: 'failed',
+              progress: 0,
+              downloadedBytes: 0,
+              totalBytes: spec?.totalBytes ?? 0,
+              error: message,
+            },
+          }));
+        }
+        await refresh();
+      }
+    },
+    [ensureVadDownloaded, refresh]
+  );
+
+  const cancelSherpaDownload = useCallback(
+    (modelId: string) => {
+      if (!isNativeModuleAvailable) return;
+      getNativeModule().cancelSherpaDownload(modelId);
+      setSherpaDownloads((prev) => {
+        const next = { ...prev };
+        delete next[modelId];
+        return next;
+      });
+      refresh();
+    },
+    [refresh]
+  );
+
+  const deleteSherpaModel = useCallback(
+    async (modelId: string) => {
+      if (!isNativeModuleAvailable) return;
+      await getNativeModule().deleteSherpaModel(modelId);
+      const patch: Partial<DictationSettings> = {};
+      if (settings.activeEngine === modelId) patch.activeEngine = 'tinyasr';
+      if (settings.fileEngine === modelId) patch.fileEngine = 'auto';
+      if (Object.keys(patch).length > 0) await updateSettings(patch);
+      await refresh();
+    },
+    [refresh, settings.activeEngine, settings.fileEngine, updateSettings]
+  );
+
   const resumeDownloads = useCallback(
     () => downloadFor(languages.map((l) => l.key)),
     [downloadFor, languages]
@@ -274,15 +446,24 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const downloadProgress =
     downloads.length > 0 ? loadedBytes / (pendingBytes + finishedBytes) : 1;
 
+  const hasActiveSherpa =
+    settings.activeEngine !== 'tinyasr' && installedSherpaIds.includes(settings.activeEngine);
+
   const value = useMemo<AppStateValue>(
     () => ({
       ready,
+      deviceRamGb,
       settings,
       setup,
       languages,
       installedFiles,
+      installedSherpaModels,
+      installedSherpaIds,
+      partialSherpaModels,
+      sherpaDownloads,
       canDictate:
-        installedFiles.includes(VAD_FILE) && installedFiles.some((f) => f.endsWith('.tzf')),
+        installedFiles.includes(VAD_FILE) &&
+        (hasActiveSherpa || installedFiles.some((f) => f.endsWith('.tzf'))),
       hasAutoDetect: installedFiles.includes(LID_FILE),
       downloads,
       downloadProgress,
@@ -293,11 +474,37 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       addLanguage,
       removeLanguage,
       selectLanguage,
+      selectEngine,
+      downloadSherpaModel,
+      cancelSherpaDownload,
+      deleteSherpaModel,
       resumeDownloads,
     }),
     [
-      ready, settings, setup, languages, installedFiles, downloads, downloadProgress, downloadError,
-      refresh, updateSettings, setLanguages, addLanguage, removeLanguage, selectLanguage,
+      ready,
+      deviceRamGb,
+      settings,
+      setup,
+      languages,
+      installedFiles,
+      installedSherpaModels,
+      installedSherpaIds,
+      partialSherpaModels,
+      sherpaDownloads,
+      hasActiveSherpa,
+      downloads,
+      downloadProgress,
+      downloadError,
+      refresh,
+      updateSettings,
+      setLanguages,
+      addLanguage,
+      removeLanguage,
+      selectLanguage,
+      selectEngine,
+      downloadSherpaModel,
+      cancelSherpaDownload,
+      deleteSherpaModel,
       resumeDownloads,
     ]
   );

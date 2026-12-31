@@ -47,7 +47,40 @@ object TinyAsrNative {
   ): String
 
   @JvmStatic external fun nativeSessionFinish(sessionPtr: Long): String
+  @JvmStatic external fun nativeSessionSetContext(
+    sessionPtr: Long,
+    title: String?,
+    description: String?,
+    caption: String?,
+    score: Float
+  )
   @JvmStatic external fun nativeSessionFree(sessionPtr: Long)
+
+  @JvmStatic external fun nativeFileNew(
+    modelPtr: Long,
+    lang: String,
+    beam: Int
+  ): Long
+
+  @JvmStatic external fun nativeFileSetContext(
+    filePtr: Long,
+    title: String?,
+    description: String?,
+    caption: String?,
+    score: Float
+  )
+
+  @JvmStatic external fun nativeFilePush(
+    filePtr: Long,
+    pcm: FloatArray,
+    length: Int
+  )
+
+  @JvmStatic external fun nativeFileFinish(filePtr: Long)
+  @JvmStatic external fun nativeFileNext(filePtr: Long): String?
+  @JvmStatic external fun nativeFileProgress(filePtr: Long): Float
+  @JvmStatic external fun nativeFilePosition(filePtr: Long): Float
+  @JvmStatic external fun nativeFileFree(filePtr: Long)
 
   @JvmStatic external fun nativeTranscribePcm(
     modelPtr: Long,
@@ -64,5 +97,10 @@ object TinyAsrNative {
     length: Int,
     candidatesCsv: String?
   ): String?
+  @JvmStatic external fun nativeLidSpeechSamples(
+    lidPtr: Long,
+    pcm: FloatArray,
+    length: Int
+  ): Int
   @JvmStatic external fun nativeLidFree(lidPtr: Long)
 }

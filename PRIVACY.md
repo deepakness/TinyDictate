@@ -7,8 +7,9 @@ data. There is no account, no advertising and no analytics.
 
 ## What stays on your phone
 
-- **Your voice.** TinyDictate uses the microphone only while you dictate. The audio is processed in
-  memory on your phone, is never sent anywhere, and is not saved.
+- **Your voice & audio files.** TinyDictate uses the microphone only while you dictate, and reads
+  audio files only when you pick or share one to transcribe. Audio is processed locally on your
+  phone, is never sent anywhere, and is not saved.
 - **Your text.** Recognized text is typed into the app you are using. If another app or keyboard
   asks Android for speech recognition and you have chosen TinyDictate for that, the text goes to the
   app that asked. What those apps do with it is covered by their own privacy policies. Notes you
@@ -36,6 +37,7 @@ Links in Settings, such as this policy or the source code, open in your browser.
 - **Microphone:** to hear you while you dictate.
 - **Internet:** to download speech models.
 - **Vibration:** for feedback when you tap a key.
+- **Notifications (optional):** to show progress and a Cancel button while a long audio file is transcribing in the background.
 
 ## Deleting your data
 

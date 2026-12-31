@@ -66,4 +66,32 @@ class ModelCatalogNativeTest {
     assertTrue(urls[0].startsWith(ModelManager.HF_BASE_URL))
     assertEquals(3, urls.distinct().size)
   }
+
+  @Test
+  fun sherpaSupportsRequestRespectsModelLanguages() {
+    val moonshineEn = SherpaCatalogNative.find("moonshine-base-en")!!
+    assertTrue(SherpaCatalogNative.supportsRequest(moonshineEn, "en", listOf("en", "hi")))
+    assertFalse(SherpaCatalogNative.supportsRequest(moonshineEn, "hi", listOf("en", "hi")))
+    assertFalse(SherpaCatalogNative.supportsRequest(moonshineEn, "auto", listOf("en", "hi")))
+    assertTrue(SherpaCatalogNative.supportsRequest(moonshineEn, "auto", listOf("en")))
+
+    val parakeet = SherpaCatalogNative.find("parakeet-tdt-v3")!!
+    assertTrue(SherpaCatalogNative.supportsRequest(parakeet, "de", listOf("en", "de")))
+    assertFalse(SherpaCatalogNative.supportsRequest(parakeet, "hi", listOf("en", "hi")))
+    assertTrue(SherpaCatalogNative.supportsRequest(parakeet, "auto", listOf("en", "fr")))
+    assertFalse(SherpaCatalogNative.supportsRequest(parakeet, "auto", listOf("hi", "ta")))
+
+    val whisper = SherpaCatalogNative.find("whisper-small")!!
+    assertTrue(SherpaCatalogNative.supportsRequest(whisper, "hi", listOf("hi")))
+    assertTrue(SherpaCatalogNative.supportsRequest(whisper, "auto", listOf("hi", "en")))
+    // Languages absent from Whisper v2 must return false so Sherpa-ONNX never calls _Exit(-1)
+    assertFalse(SherpaCatalogNative.supportsRequest(whisper, "ky", listOf("ky")))
+    assertFalse(SherpaCatalogNative.supportsRequest(whisper, "or", listOf("or")))
+    assertFalse(SherpaCatalogNative.supportsRequest(whisper, "ku-Kurmanji", listOf("ku-Kurmanji")))
+    assertFalse(SherpaCatalogNative.supportsRequest(whisper, "yue", listOf("yue")))
+
+    val whisperTurbo = SherpaCatalogNative.find("whisper-turbo")!!
+    assertTrue(SherpaCatalogNative.supportsRequest(whisperTurbo, "yue", listOf("yue")))
+    assertFalse(SherpaCatalogNative.supportsRequest(whisperTurbo, "ky", listOf("ky")))
+  }
 }

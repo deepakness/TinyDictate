@@ -44,6 +44,7 @@ yarn-error.*
 /third_party/
 /modules/tinyasr-native/android/build/
 /modules/tinyasr-native/android/.cxx/
+/modules/tinyasr-native/android/libs/
 /modules/tinyasr-native/android/src/main/cpp/prebuilt/
 /assets/tinyasr_models/*.gz
 *.apk

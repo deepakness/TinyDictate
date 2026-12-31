@@ -50,6 +50,10 @@ android {
 }
 
 dependencies {
+  // compileOnly here so AGP 8+ library packaging never complains about direct local AARs;
+  // plugins/withTinyDictate.js wires the same AAR into app/build.gradle as implementation.
+  compileOnly files('libs/sherpa-onnx-static-link-onnxruntime-2.0.4.aar')
+  testImplementation files('libs/sherpa-onnx-static-link-onnxruntime-2.0.4.aar')
   testImplementation 'junit:junit:4.13.2'
   testImplementation 'org.json:json:20240303'
 }
