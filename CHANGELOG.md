@@ -1,7 +1,17 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
+- The microphone stays on when you stop to think. It now turns off after about 5 seconds of silence
+  instead of about 1 to 2, and hears you again even if you continue softly
+- New app layout with three tabs: Dictate, Files and Languages
+- Audio files: transcripts are kept on your phone until you delete them, transcribing continues when
+  you leave the screen, and a notification tells you when it is done. You can change the language or
+  quality while it runs
+- Each language shows the choices that work for it: Fast, More accurate and Most accurate
+- Add several languages at once, and see how much each one downloads
+- Shorter Settings, with less used options under Advanced
+- Auto-detect uses Fast when the chosen speech model cannot tell all your languages apart
 - With Auto-detect, dictation follows you from one language to another in both directions, even in
   the middle of a sentence. Before, starting in English and continuing in Hindi often did not switch
 - Auto-detect no longer drops the first words when you speak softly or hold the phone away

@@ -1,0 +1,62 @@
+package expo.modules.tinyasr.engine
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import kotlin.random.Random
+
+class PauseDetectorTest {
+  private val random = Random(7)
+
+  /** 100 ms chunks. Speech alternates between syllables and the short gaps between them. */
+  private fun noise(seconds: Double, level: Float) = List((seconds * 10).toInt()) { chunk(level) }
+
+  private fun speech(seconds: Double, level: Float, room: Float) =
+    List((seconds * 10).toInt()) { chunk(if (it % 4 == 3) room else level) }
+
+  private fun chunk(level: Float) =
+    FloatArray(1_600) { (random.nextFloat() * 2 - 1) * level * 1.732f }
+
+  /** Seconds until it stops, or null. Words are only heard where [words] says so. */
+  private fun stopsAt(audio: List<FloatArray>, words: (Int) -> Boolean = { false }): Double? {
+    val detector = PauseDetector(5_000L)
+    val index = audio.indices.firstOrNull { detector.push(audio[it], words(it)) } ?: return null
+    return (index + 1) / 10.0
+  }
+
+  @Test
+  fun `a pause of three seconds does not stop it, even when speaking softly`() {
+    val audio = speech(3.0, 0.012f, 0.002f) + noise(3.0, 0.002f) +
+      speech(3.0, 0.012f, 0.002f) + noise(3.0, 0.002f) + speech(2.0, 0.012f, 0.002f)
+    assertNull(stopsAt(audio) { it < 30 })
+  }
+
+  @Test
+  fun `it stops after five seconds of silence`() {
+    val audio = speech(4.0, 0.08f, 0.003f) + noise(10.0, 0.003f)
+    assertEquals(8.9, stopsAt(audio) { it < 40 }!!, 0.3)
+  }
+
+  @Test
+  fun `silence sent while the microphone starts does not confuse it`() {
+    val audio = noise(0.5, 0f) + speech(4.0, 0.08f, 0.006f) + noise(20.0, 0.006f)
+    assertEquals(9.4, stopsAt(audio) { it < 45 }!!, 0.6)
+  }
+
+  @Test
+  fun `it also stops in a noisy place`() {
+    val audio = speech(4.0, 0.1f, 0.02f) + noise(10.0, 0.02f)
+    assertEquals(8.9, stopsAt(audio) { it < 40 }!!, 0.6)
+  }
+
+  @Test
+  fun `sound that never becomes words ends it eventually`() {
+    val audio = speech(60.0, 0.08f, 0.003f)
+    assertEquals(17.0, stopsAt(audio) { it < 20 }!!, 0.3)
+  }
+
+  @Test
+  fun `continuous speech never stops it`() {
+    assertNull(stopsAt(speech(120.0, 0.05f, 0.004f)) { it % 10 == 0 })
+  }
+}

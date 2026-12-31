@@ -17,7 +17,18 @@ const STATUS_LABEL: Record<DictationStatus, string> = {
 };
 
 /** The microphone with sound rippling outward from it, the same as on the voice keyboard. */
-export function MicDock({ status, onPress }: { status: DictationStatus; onPress: () => void }) {
+export function MicDock({
+  status,
+  language,
+  onPress,
+  onLanguage,
+}: {
+  status: DictationStatus;
+  /** What it listens for, shown next to the status: "Auto, now Hindi". */
+  language?: string;
+  onPress: () => void;
+  onLanguage?: () => void;
+}) {
   const { colors } = useTheme();
   const styles = useStyles();
   const listening = status === 'listening' || status === 'detecting';
@@ -93,9 +104,19 @@ export function MicDock({ status, onPress }: { status: DictationStatus; onPress:
         </View>
         {bars(false)}
       </View>
-      <Text accessibilityLiveRegion="polite" style={styles.status}>
-        {STATUS_LABEL[status]}
-      </Text>
+      <Pressable
+        accessibilityRole={onLanguage ? 'button' : undefined}
+        accessibilityLabel={onLanguage ? `Dictation language: ${language}` : undefined}
+        android_ripple={{ color: colors.ripple }}
+        disabled={!onLanguage}
+        onPress={onLanguage}
+        style={styles.statusPress}
+      >
+        <Text accessibilityLiveRegion="polite" numberOfLines={1} style={styles.status}>
+          {[STATUS_LABEL[status], language].filter(Boolean).join(' · ')}
+        </Text>
+        {onLanguage ? <Icon name="chevron-down" size={16} color={colors.textMuted} /> : null}
+      </Pressable>
     </View>
   );
 }
@@ -104,13 +125,23 @@ const BAR_HEIGHT = 60;
 const REST = 3 / BAR_HEIGHT;
 
 const useStyles = makeStyles((c) => ({
-  dock: { alignItems: 'center', gap: 14 },
+  dock: { alignItems: 'center', gap: 8 },
   stage: { flexDirection: 'row', alignItems: 'center', gap: 18, height: 84 },
   bars: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 4 },
   barsReverse: { flexDirection: 'row-reverse' },
   bar: { width: 3, height: BAR_HEIGHT, borderRadius: 1.5 },
-  mic: { width: 80, height: 80, borderRadius: 40, overflow: 'hidden', backgroundColor: c.accent },
-  micListening: { borderRadius: 28 },
+  mic: { width: 84, height: 84, borderRadius: 42, overflow: 'hidden', backgroundColor: c.accent },
+  micListening: { borderRadius: 30 },
   micPress: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  status: { color: c.textMuted, fontSize: 15 },
+  statusPress: {
+    minHeight: 48,
+    maxWidth: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 18,
+    borderRadius: 24,
+    overflow: 'hidden',
+  },
+  status: { flexShrink: 1, color: c.textMuted, fontSize: 15 },
 }));

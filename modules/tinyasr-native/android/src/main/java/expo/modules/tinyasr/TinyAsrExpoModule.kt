@@ -21,12 +21,17 @@ import expo.modules.tinyasr.engine.TinyAsrEngine
 import expo.modules.tinyasr.engine.TranscriptDelta
 import expo.modules.tinyasr.file.AudioFileDecoder
 import expo.modules.tinyasr.file.FileTranscriber
+import expo.modules.tinyasr.file.FileTranscriptSegment
 import expo.modules.tinyasr.file.FileTranscriptionListener
 import expo.modules.tinyasr.file.FileTranscriptionUpdate
+import expo.modules.tinyasr.file.TranscriptInfo
 import java.util.concurrent.Executors
 
 class TinyAsrExpoModule : Module() {
   private val downloadExecutor = Executors.newFixedThreadPool(2)
+
+  /** Opening an audio file must not wait for downloads to finish. */
+  private val fileExecutor = Executors.newSingleThreadExecutor()
 
   /** The engine is shared with the voice keyboard, so only stop dictations started from here. */
   @Volatile
@@ -63,6 +68,10 @@ class TinyAsrExpoModule : Module() {
       "onSharedAudioReceived"
     )
 
+    OnActivityEntersForeground { fileTranscriber.appVisible = true }
+
+    OnActivityEntersBackground { fileTranscriber.appVisible = false }
+
     OnNewIntent { intent ->
       val sharedUri = extractSharedAudioUri(intent)
       if (sharedUri != null) {
@@ -92,7 +101,7 @@ class TinyAsrExpoModule : Module() {
         )
       } catch (_: Throwable) {
       }
-      downloadExecutor.execute {
+      fileExecutor.execute {
         try {
           val meta = AudioFileDecoder.inspect(context, uri)
           promise.resolve(
@@ -455,7 +464,7 @@ class TinyAsrExpoModule : Module() {
     }
 
     AsyncFunction("inspectAudioFile") { uriString: String, promise: Promise ->
-      downloadExecutor.execute {
+      fileExecutor.execute {
         try {
           val meta = AudioFileDecoder.inspect(context, Uri.parse(uriString))
           promise.resolve(
@@ -492,6 +501,7 @@ class TinyAsrExpoModule : Module() {
     Function("getFileTranscriptionState") {
       val snap = fileTranscriber.getLatestSnapshot() ?: return@Function null
       mapOf(
+        "jobId" to snap.jobId,
         "state" to snap.state,
         "uri" to snap.uri,
         "fileName" to snap.fileName,
@@ -506,14 +516,7 @@ class TinyAsrExpoModule : Module() {
         "detectedLanguage" to snap.detectedLanguage,
         "engineUsed" to snap.engineUsed,
         "error" to (snap.error ?: ""),
-        "segments" to snap.segments.map { seg ->
-          mapOf(
-            "start" to seg.start,
-            "end" to seg.end,
-            "text" to seg.text,
-            "language" to seg.language
-          )
-        }
+        "segments" to snap.segments.map(::segmentMap)
       )
     }
 
@@ -522,6 +525,7 @@ class TinyAsrExpoModule : Module() {
     }
 
     Function("startFileTranscription") { uriString: String, engineId: String?, language: String?, packFile: String? ->
+      fileTranscriber.appVisible = true
       fileTranscriber.start(
         uriString = uriString,
         engineIdOverride = engineId,
@@ -532,7 +536,9 @@ class TinyAsrExpoModule : Module() {
             sendEvent(
               "onFileTranscriptionProgress",
               mapOf(
+                "jobId" to update.jobId,
                 "state" to update.state,
+                "saved" to update.saved,
                 "uri" to update.uri,
                 "fileName" to update.fileName,
                 "sizeBytes" to update.sizeBytes,
@@ -547,31 +553,55 @@ class TinyAsrExpoModule : Module() {
                 "engineUsed" to update.engineUsed,
                 "totalSegments" to update.totalSegments,
                 "error" to (update.error ?: ""),
-                "newSegments" to update.newSegments.map { seg ->
-                  mapOf(
-                    "start" to seg.start,
-                    "end" to seg.end,
-                    "text" to seg.text,
-                    "language" to seg.language
-                  )
-                }
+                "newSegments" to update.newSegments.map(::segmentMap)
               )
             )
           }
         }
       )
+    }
+
+    Function("cancelFileTranscription") { discardText: Boolean ->
+      fileTranscriber.cancel(discardText)
       true
     }
 
-    Function("cancelFileTranscription") {
-      fileTranscriber.cancel()
-      true
+    AsyncFunction("listTranscripts") {
+      fileTranscriber.transcripts.list().map(::transcriptMap)
+    }
+
+    AsyncFunction("getTranscript") { id: String ->
+      val store = fileTranscriber.transcripts
+      store.find(id)?.let { info ->
+        transcriptMap(info) + ("segments" to store.segments(id).map(::segmentMap))
+      }
+    }
+
+    AsyncFunction("deleteTranscript") { id: String ->
+      fileTranscriber.transcripts.delete(id)
     }
 
     OnDestroy {
       if (ownsDictation) engine.cancelDictation()
     }
   }
+
+  private fun segmentMap(segment: FileTranscriptSegment): Map<String, Any> = mapOf(
+    "start" to segment.start,
+    "end" to segment.end,
+    "text" to segment.text,
+    "language" to segment.language
+  )
+
+  private fun transcriptMap(info: TranscriptInfo): Map<String, Any> = mapOf(
+    "id" to info.id,
+    "fileName" to info.fileName,
+    "createdAt" to info.createdAt.toDouble(),
+    "durationSeconds" to info.durationSeconds,
+    "languages" to info.languages,
+    "engineUsed" to info.engineUsed,
+    "complete" to info.complete
+  )
 
   private fun extractSharedAudioUri(intent: Intent?): Uri? {
     if (intent == null) return null

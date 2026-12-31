@@ -34,6 +34,7 @@ recognition engine.
 - **Works in every app.** Text appears as you speak, with punctuation.
 - **Knows which language you're speaking.** Pick the ones you use and it follows you from one to
   another while you talk.
+- **Transcribes audio files.** Share a voice note or pick a recording, and get text or subtitles.
 - **Works with other keyboards.** HeliBoard, FlorisBoard and other keyboards that support Android's
   speech service can use TinyDictate behind their own mic button.
 
@@ -53,7 +54,7 @@ several years.
 1. Tap a text field in any app.
 2. Tap the globe or keyboard key at the bottom of the screen and pick **TinyDictate Voice**. In
    Gboard you can also hold the space bar.
-3. Speak. It stops by itself when you pause, or tap the button.
+3. Speak. It stops by itself after about 5 seconds of silence, or when you tap the button.
 
 The key at the bottom left takes you back to your usual keyboard. To return automatically after each
 dictation, turn on **Switch back when done** in Settings.
@@ -64,7 +65,7 @@ dictation, turn on **Switch back when done** in Settings.
 
 Their mic buttons only work with Google's and Samsung's own speech recognition, and there is no
 setting to change that. Use the globe key instead. For keyboards that do allow it, open Settings →
-**Use in other keyboards** and choose TinyDictate.
+**Advanced** → **Use in other keyboards** and choose TinyDictate.
 
 </details>
 

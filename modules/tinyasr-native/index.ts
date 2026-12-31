@@ -116,7 +116,28 @@ export interface FileTranscriptSegment {
   language: string;
 }
 
+/** A transcript kept on the phone until the user deletes it. */
+export interface TranscriptInfo {
+  id: string;
+  fileName: string;
+  /** Milliseconds since 1970. */
+  createdAt: number;
+  durationSeconds: number;
+  /** Language codes, the one with the most text first. */
+  languages: string[];
+  engineUsed: string;
+  /** False when the file was cancelled or failed part of the way through. */
+  complete: boolean;
+}
+
+export interface Transcript extends TranscriptInfo {
+  segments: FileTranscriptSegment[];
+}
+
 export interface FileTranscriptionProgressEvent {
+  jobId: string;
+  /** The text is saved as the transcript with this job's id. */
+  saved: boolean;
   state: 'running' | 'done' | 'cancelled' | 'error';
   uri: string;
   fileName: string;
@@ -136,6 +157,7 @@ export interface FileTranscriptionProgressEvent {
 }
 
 export interface FileTranscriptionSnapshot {
+  jobId: string;
   state: 'running' | 'done' | 'cancelled' | 'error';
   uri: string;
   fileName: string;
@@ -188,13 +210,18 @@ interface TinyAsrNativeModuleInterface {
   consumePendingSharedAudio(): string | null;
   getFileTranscriptionState(): FileTranscriptionSnapshot | null;
   clearFileTranscriptionState(): boolean;
+  /** Returns the job's id. Right after a cancel, the new job waits for the old one to stop. */
   startFileTranscription(
     uri: string,
     engineId?: string | null,
     language?: string | null,
     packFile?: string | null
-  ): boolean;
-  cancelFileTranscription(): boolean;
+  ): string;
+  /** Text recognized so far stays as an unfinished transcript, unless `discardText` is true. */
+  cancelFileTranscription(discardText: boolean): boolean;
+  listTranscripts(): Promise<TranscriptInfo[]>;
+  getTranscript(id: string): Promise<Transcript | null>;
+  deleteTranscript(id: string): Promise<boolean>;
   addListener<T>(eventName: string, listener: (event: T) => void): EventSubscription;
 }
 

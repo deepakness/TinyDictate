@@ -81,9 +81,6 @@ class TranscriptAssembler {
     )
   }
 
-  /** When the last final word ended, in seconds since the dictation started. */
-  fun lastCommittedEnd(): Double? = lastCommittedWord()?.end
-
   private fun shifted(words: List<AsrWord>): List<AsrWord> =
     if (sessionStart == 0.0) words
     else words.map { it.copy(start = it.start + sessionStart, end = it.end + sessionStart) }

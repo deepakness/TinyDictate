@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
@@ -14,25 +15,38 @@ import {
 import { Icon, type IconName } from '@/components/Icon';
 import { makeStyles, useTheme } from '@/theme';
 
-
 export function Button({
   label,
   onPress,
   variant = 'primary',
+  icon,
   disabled = false,
   busy = false,
 }: {
   label: string;
   onPress: () => void;
-  variant?: 'primary' | 'quiet';
+  variant?: 'primary' | 'soft' | 'quiet' | 'danger';
+  icon?: IconName;
   disabled?: boolean;
   busy?: boolean;
 }) {
   const { colors } = useTheme();
   const styles = useStyles();
-  const primary = variant === 'primary';
+  const color = {
+    primary: colors.onAccent,
+    soft: colors.text,
+    quiet: colors.textMuted,
+    danger: colors.danger,
+  }[variant];
   return (
-    <View style={[styles.buttonClip, primary && styles.buttonPrimary, disabled && styles.disabled]}>
+    <View
+      style={[
+        styles.buttonClip,
+        variant === 'primary' && styles.buttonPrimary,
+        variant === 'soft' && styles.buttonSoft,
+        disabled && styles.disabled,
+      ]}
+    >
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ disabled, busy }}
@@ -41,8 +55,13 @@ export function Button({
         onPress={onPress}
         style={styles.button}
       >
-        {busy ? <ActivityIndicator size="small" color={colors.onAccent} /> : null}
-        <Text style={primary ? styles.buttonPrimaryText : styles.buttonQuietText}>{label}</Text>
+        {busy ? <ActivityIndicator size="small" color={color} /> : null}
+        {icon && !busy ? <Icon name={icon} size={20} color={color} /> : null}
+        <Text
+          style={[styles.buttonText, variant === 'primary' && styles.buttonTextStrong, { color }]}
+        >
+          {label}
+        </Text>
       </Pressable>
     </View>
   );
@@ -74,6 +93,25 @@ export function IconButton({
   );
 }
 
+/** Title of a tab, with the way to Settings. */
+export function TabHeader({ title }: { title: string }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
+  return (
+    <View style={styles.tabHeader}>
+      <Text accessibilityRole="header" numberOfLines={1} style={styles.tabTitle}>
+        {title}
+      </Text>
+      <IconButton
+        icon="settings-outline"
+        label="Settings"
+        color={colors.text}
+        onPress={() => router.push('/settings')}
+      />
+    </View>
+  );
+}
+
 export function Section({ title, children }: { title?: string; children: ReactNode }) {
   const styles = useStyles();
   return (
@@ -93,12 +131,14 @@ export function Row({
   detail,
   detailColor,
   icon,
+  leading,
   trailing,
   onPress,
   accessibilityLabel,
   selected,
 }: {
   title: string;
+  leading?: ReactNode;
   detail?: string;
   detailColor?: string;
   icon?: IconName;
@@ -111,9 +151,12 @@ export function Row({
   const styles = useStyles();
   const content = (
     <>
+      {leading}
       {icon ? <Icon name={icon} size={22} color={colors.textMuted} /> : null}
       <View style={styles.rowText}>
-        <Text style={styles.rowTitle}>{title}</Text>
+        <Text numberOfLines={2} style={styles.rowTitle}>
+          {title}
+        </Text>
         {detail ? (
           <Text style={[styles.rowDetail, detailColor ? { color: detailColor } : null]}>{detail}</Text>
         ) : null}
@@ -272,6 +315,16 @@ export function ProgressBar({ value, style }: { value: number; style?: StyleProp
 }
 
 const useStyles = makeStyles((c) => ({
+  tabHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingLeft: 20,
+    paddingRight: 10,
+    paddingTop: 12,
+    paddingBottom: 8,
+  },
+  tabTitle: { flexShrink: 1, color: c.text, fontSize: 28, lineHeight: 36, fontWeight: '600' },
   buttonClip: { borderRadius: 26, overflow: 'hidden' },
   buttonPrimary: { backgroundColor: c.accent },
   disabled: { opacity: 0.45 },
@@ -283,9 +336,10 @@ const useStyles = makeStyles((c) => ({
     justifyContent: 'center',
     paddingHorizontal: 24,
   },
-  buttonPrimaryText: { color: c.onAccent, fontSize: 16, fontWeight: '600' },
-  buttonQuietText: { color: c.textMuted, fontSize: 16, fontWeight: '500' },
-  iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  buttonSoft: { backgroundColor: c.sunken },
+  buttonText: { fontSize: 16, fontWeight: '500', textAlign: 'center' },
+  buttonTextStrong: { fontWeight: '600' },
+  iconButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   section: { gap: 8 },
   sectionTitle: { color: c.textMuted, fontSize: 14, fontWeight: '500', marginLeft: 16 },
   card: {
@@ -322,6 +376,6 @@ const useStyles = makeStyles((c) => ({
     backgroundColor: c.sunken,
   },
   searchInput: { flex: 1, color: c.text, fontSize: 16, paddingVertical: 0 },
-  progressTrack: { height: 4, borderRadius: 2, backgroundColor: c.sunken, overflow: 'hidden' },
-  progressFill: { height: 4, borderRadius: 2, backgroundColor: c.accent },
+  progressTrack: { height: 6, borderRadius: 3, backgroundColor: c.border, overflow: 'hidden' },
+  progressFill: { height: 6, borderRadius: 3, backgroundColor: c.accent },
 }));

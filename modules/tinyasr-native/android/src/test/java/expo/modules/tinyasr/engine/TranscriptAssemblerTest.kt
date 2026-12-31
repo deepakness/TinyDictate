@@ -160,7 +160,6 @@ class TranscriptAssemblerTest {
     val next = assembler.applyEventsJson("""[{"type":"commit","words":[{"text":"कल","start":0.1,"end":0.4}]}]""")
     assertEquals(" कल", next.newlyCommittedText)
     assertEquals("See you कल", next.fullText)
-    assertEquals(1.5, assembler.lastCommittedEnd()!!, 0.001)
   }
 
   @Test

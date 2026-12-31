@@ -130,7 +130,7 @@ class TinyDictateRecognitionService : RecognitionService() {
       packFileOverride = packFile,
       languageOverride = langCode,
       autoStopOnSilenceOverride = true,
-      autoStopGraceMsOverride = 750L
+      stopAfterSilenceMsOverride = 3_000L
     )
   }
 

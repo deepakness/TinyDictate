@@ -281,9 +281,9 @@ object SherpaCatalogNative {
   /**
    * Checks whether [spec] can serve [requestedLang] given the user's preferred language codes.
    * - Explicit language: must be directly supported by [spec].
-   * - `"auto"`: models with built-in auto-detect require at least one preferred language to match
-   *   (or empty list); single-language / non-auto-detect models require all preferred languages
-   *   to be supported (e.g. an English-only user using Moonshine EN).
+   * - `"auto"`: the model must support every preferred language, or it would write the others as
+   *   nonsense. With several languages it must also detect them itself. Otherwise TinyASR is used.
+   *   Must match `modelUsedForAuto` in `extraModels.ts`.
    */
   fun supportsRequest(
     spec: SherpaModelSpec,
@@ -295,10 +295,7 @@ object SherpaCatalogNative {
       return supportsLanguage(spec, trimmed)
     }
     if (preferredCodes.isEmpty()) return true
-    return if (spec.builtInAutoDetect) {
-      preferredCodes.any { supportsLanguage(spec, it) }
-    } else {
-      preferredCodes.all { supportsLanguage(spec, it) }
-    }
+    if (preferredCodes.distinct().size > 1 && !spec.builtInAutoDetect) return false
+    return preferredCodes.all { supportsLanguage(spec, it) }
   }
 }

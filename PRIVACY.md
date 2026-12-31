@@ -1,6 +1,6 @@
 # Privacy policy
 
-*TinyDictate for Android. Last updated December 30, 2026.*
+*TinyDictate for Android. Last updated January 1, 2027.*
 
 TinyDictate turns your speech into text on your phone. It does not collect, sell or share personal
 data. There is no account, no advertising and no analytics.
@@ -10,6 +10,8 @@ data. There is no account, no advertising and no analytics.
 - **Your voice & audio files.** TinyDictate uses the microphone only while you dictate, and reads
   audio files only when you pick or share one to transcribe. Audio is processed locally on your
   phone, is never sent anywhere, and is not saved.
+- **Transcripts of audio files.** When you transcribe an audio file, its text, file name and length
+  are kept in the app's private storage so you can open them again. They stay until you delete them.
 - **Your text.** Recognized text is typed into the app you are using. If another app or keyboard
   asks Android for speech recognition and you have chosen TinyDictate for that, the text goes to the
   app that asked. What those apps do with it is covered by their own privacy policies. Notes you
@@ -21,8 +23,7 @@ data. There is no account, no advertising and no analytics.
 
 ## When TinyDictate uses the internet
 
-Only to download the speech models for the languages you choose. They come from GitHub, and from
-Hugging Face or jsDelivr if GitHub cannot be reached. As with any download, these services see your
+Only to download the speech models you choose. They come from GitHub, Hugging Face or jsDelivr. As with any download, these services see your
 IP address and which file was requested. They receive nothing you say or type. Their own privacy
 policies apply:
 
@@ -37,12 +38,13 @@ Links in Settings, such as this policy or the source code, open in your browser.
 - **Microphone:** to hear you while you dictate.
 - **Internet:** to download speech models.
 - **Vibration:** for feedback when you tap a key.
-- **Notifications (optional):** to show progress and a Cancel button while a long audio file is transcribing in the background.
+- **Notifications (optional):** to show progress and a Cancel button while an audio file is
+  transcribing, and to tell you when it is done.
 
 ## Deleting your data
 
 Removing a language in TinyDictate deletes its speech model, unless another of your languages uses
-the same one. Uninstalling the app deletes everything it stored.
+the same one. To delete a transcript, open it under Files and tap the bin. Uninstalling the app deletes everything it stored.
 
 ## Children
 

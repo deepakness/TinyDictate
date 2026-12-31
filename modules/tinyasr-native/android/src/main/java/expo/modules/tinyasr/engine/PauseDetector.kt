@@ -1,0 +1,57 @@
+package expo.modules.tinyasr.engine
+
+import kotlin.math.sqrt
+
+/**
+ * Decides when someone has stopped dictating, as opposed to pausing to think.
+ *
+ * Counts how long the audio has been silent. Voice is anything clearly above the room's own noise,
+ * so speaking softly after a pause keeps dictation going, even before the first word is recognized.
+ */
+class PauseDetector(private val stopAfterMs: Long, private val sampleRate: Int = 16_000) {
+  private var started = false
+  private var noise = Float.MAX_VALUE
+  private var voice = 0f
+  private var silentMs = 0L
+  private var wordlessMs = 0L
+
+  /** Returns true once it has been silent for long enough. [heardWords]: the text just changed. */
+  fun push(chunk: FloatArray, heardWords: Boolean): Boolean {
+    val ms = chunk.size * 1000L / sampleRate
+    val level = levelOf(chunk)
+    // Phones often send pure zeros while the microphone starts, which say nothing about the room.
+    if (!started && level < NOTHING) return false
+    started = true
+    // Follows a drop at once and a rise slowly, so speech itself is never taken for noise.
+    // Zero could never rise again, so it has a floor.
+    noise = (if (level < noise) level else noise * NOISE_RISE).coerceAtLeast(MIN_NOISE)
+    voice = maxOf(level, voice * VOICE_FALL)
+    val threshold = (noise * ABOVE_NOISE).coerceAtMost(voice * PART_OF_VOICE).coerceAtLeast(MIN_LEVEL)
+
+    silentMs = if (heardWords || level > threshold) 0L else silentMs + ms
+    wordlessMs = if (heardWords) 0L else wordlessMs + ms
+    // Music or traffic can be loud without being speech; do not keep listening to it forever.
+    return silentMs >= stopAfterMs || wordlessMs >= stopAfterMs * WORDLESS_FACTOR
+  }
+
+  private fun levelOf(chunk: FloatArray): Float {
+    if (chunk.isEmpty()) return 0f
+    var sum = 0.0
+    for (s in chunk) sum += s * s
+    return sqrt(sum / chunk.size).toFloat()
+  }
+
+  companion object {
+    /** Long enough to think of the next sentence. */
+    const val DEFAULT_STOP_AFTER_MS = 5_000L
+
+    private const val MIN_LEVEL = 0.003f
+    private const val MIN_NOISE = 0.0005f
+    private const val NOTHING = 0.0001f
+    private const val ABOVE_NOISE = 2.5f
+    private const val PART_OF_VOICE = 0.35f
+    private const val NOISE_RISE = 1.02f
+    private const val VOICE_FALL = 0.995f
+    private const val WORDLESS_FACTOR = 3
+  }
+}

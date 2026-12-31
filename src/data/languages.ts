@@ -1,4 +1,4 @@
-import { CORE_ASSETS, MODEL_PACKS } from './modelCatalog';
+import { CORE_ASSETS, MODEL_PACKS, formatBytes } from './modelCatalog';
 
 /**
  * People choose languages; the engine loads packs, and one pack can hold several languages.
@@ -69,7 +69,11 @@ export function findLanguage(key: string): Language | undefined {
 
 export function languageLabel(code: string): string {
   const lower = code.toLowerCase();
-  return ALL_LANGUAGES.find((l) => l.code.toLowerCase() === lower)?.label ?? code.toUpperCase();
+  // Some models report only the base language, such as "zh".
+  const match =
+    ALL_LANGUAGES.find((l) => l.code.toLowerCase() === lower) ??
+    ALL_LANGUAGES.find((l) => l.code.toLowerCase().startsWith(`${lower}-`));
+  return match?.label ?? code.toUpperCase();
 }
 
 export function searchLanguages(query: string): Language[] {
@@ -133,6 +137,13 @@ export function missingDownloads(languageKeys: string[], installedFiles: string[
   return [...CORE_ASSETS, ...MODEL_PACKS.filter((p) => packs.has(p.file))]
     .filter((asset) => !installedFiles.includes(asset.file))
     .map((asset) => ({ file: asset.file, gzFile: asset.gzFile, bytes: asset.compressedBytes }));
+}
+
+/** What adding this language would download, given the files that are covered already. */
+export function downloadSizeLabel(language: Language, covered: (string | undefined)[]): string {
+  return covered.includes(language.packFile)
+    ? 'No extra download'
+    : formatBytes(language.packBytes);
 }
 
 export function totalBytes(items: DownloadItem[]): number {
