@@ -52,7 +52,7 @@ class PauseDetectorTest {
   @Test
   fun `sound that never becomes words ends it eventually`() {
     val audio = speech(60.0, 0.08f, 0.003f)
-    assertEquals(17.0, stopsAt(audio) { it < 20 }!!, 0.3)
+    assertEquals(23.0, stopsAt(audio) { it < 20 }!!, 0.3)
   }
 
   @Test
@@ -69,6 +69,20 @@ class PauseDetectorTest {
         detector.nothingSaid
       }
       assertEquals(14.9, index / 10.0, 0.01)
+    }
+  }
+
+  @Test
+  fun `someone who starts speaking at the last moment is not cut off`() {
+    for (thinking in listOf(13.0, 14.0, 14.8)) {
+      val audio = noise(thinking, 0.003f) + speech(6.0, 0.08f, 0.003f)
+      val firstWord = ((thinking + 2.5) * 10).toInt()
+      val detector = PauseDetector(5_000L)
+      val stopped = audio.indices.any {
+        detector.push(audio[it], heardWords = it >= firstWord && it % 10 == 0 || it == firstWord)
+        detector.nothingSaid
+      }
+      assertEquals("after $thinking s", false, stopped)
     }
   }
 }

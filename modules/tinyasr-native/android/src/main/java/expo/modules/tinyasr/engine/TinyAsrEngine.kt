@@ -664,7 +664,6 @@ class TinyAsrEngine private constructor(context: Context) {
         val rms = computeRms(chunk)
         if (!autoState.hasSpoken) {
           pauseDetector.push(chunk, heardWords = false)
-          if (allowAutoStop && autoStopEnabled && pauseDetector.nothingSaid) engineHandler.post(nothingSaidRunnable)
           autoState.bufferedChunks.add(chunk)
           if (autoState.bufferedChunks.size > SpeechGate.PREROLL_CHUNKS) {
             autoState.bufferedChunks.removeAt(0)
@@ -672,9 +671,12 @@ class TinyAsrEngine private constructor(context: Context) {
           if (autoState.gate.hasStarted(autoState.bufferedChunks, rms)) {
             autoState.hasSpoken = true
             pauseDetector = PauseDetector(stopAfterSilenceMs, SAMPLE_RATE)
+            engineHandler.removeCallbacks(nothingSaidRunnable)
             autoState.silenceAfterSpeechChunks = 0
             autoState.chunksSinceFirstSpeech = 1
             activeListener?.onStatusChanged("detecting", DictationSettings.LANG_AUTO)
+          } else if (allowAutoStop && autoStopEnabled && pauseDetector.nothingSaid) {
+            engineHandler.post(nothingSaidRunnable)
           }
         } else {
           autoState.bufferedChunks.add(chunk)
