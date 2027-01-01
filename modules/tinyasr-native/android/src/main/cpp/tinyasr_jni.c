@@ -769,6 +769,138 @@ Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeLidSpeechSamples(
     return (jint)(speech_samples > (int64_t)n ? (int64_t)n : speech_samples);
 }
 
+/*
+ * Single-pass TinyLID analysis: runs Silero VAD once (tinylid_speech), runs the neural encoder once
+ * (tinylid_predict_parallel with exact=0 for fast short-clip tracking or exact=1 for 30s-padded
+ * accuracy), and applies tinylid_restrict in microseconds.
+ *
+ * Returns "<speechSamples>|<code1>:<prob1>,<code2>:<prob2>,..." (or "<speechSamples>|" when VAD
+ * found no speech, skipping the encoder completely).
+ */
+JNIEXPORT jstring JNICALL
+Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeLidAnalyze(
+    JNIEnv *env,
+    jclass clazz,
+    jlong lid_ptr,
+    jfloatArray j_pcm,
+    jint length,
+    jstring j_candidates,
+    jboolean exact
+) {
+    (void)clazz;
+    const TinylidModel *lid = (const TinylidModel *)(uintptr_t)lid_ptr;
+    if (lid == NULL || j_pcm == NULL || length <= 0) {
+        return NULL;
+    }
+
+    uint32_t num_langs = tinylid_num_languages(lid);
+    if (num_langs == 0) {
+        return NULL;
+    }
+
+    jsize arr_len = (*env)->GetArrayLength(env, j_pcm);
+    size_t n = (size_t)(length < arr_len ? length : arr_len);
+    jfloat *pcm = (*env)->GetFloatArrayElements(env, j_pcm, NULL);
+    if (pcm == NULL) {
+        return NULL;
+    }
+
+    float *speech_buf = (float *)malloc(n * sizeof(float));
+    if (speech_buf == NULL) {
+        (*env)->ReleaseFloatArrayElements(env, j_pcm, pcm, JNI_ABORT);
+        return NULL;
+    }
+
+    const float *audio_in = pcm;
+    size_t audio_len = n;
+    int64_t speech_samples = tinylid_speech(lid, pcm, n, speech_buf);
+    if (speech_samples == 0) {
+        free(speech_buf);
+        (*env)->ReleaseFloatArrayElements(env, j_pcm, pcm, JNI_ABORT);
+        return (*env)->NewStringUTF(env, "0|");
+    } else if (speech_samples > 0) {
+        audio_in = speech_buf;
+        audio_len = (size_t)(speech_samples > (int64_t)n ? (int64_t)n : speech_samples);
+        speech_samples = (int64_t)audio_len;
+    } else {
+        /* VAD not attached: treat full buffer as speech */
+        speech_samples = (int64_t)n;
+    }
+
+    float *probs = (float *)calloc(num_langs, sizeof(float));
+    if (probs == NULL) {
+        free(speech_buf);
+        (*env)->ReleaseFloatArrayElements(env, j_pcm, pcm, JNI_ABORT);
+        return NULL;
+    }
+
+    int32_t rc = tinylid_predict_parallel(lid, audio_in, audio_len, 16000, exact ? 1 : 0, probs);
+    free(speech_buf);
+    (*env)->ReleaseFloatArrayElements(env, j_pcm, pcm, JNI_ABORT);
+
+    if (rc != 0) {
+        free(probs);
+        return NULL;
+    }
+
+    if (j_candidates != NULL) {
+        const char *candidates = (*env)->GetStringUTFChars(env, j_candidates, NULL);
+        if (candidates != NULL) {
+            if (candidates[0] != '\0') {
+                rc = tinylid_restrict(lid, probs, candidates, probs);
+            }
+            (*env)->ReleaseStringUTFChars(env, j_candidates, candidates);
+            if (rc != 0) {
+                free(probs);
+                return NULL;
+            }
+        }
+    }
+
+    size_t cap = (size_t)num_langs * 32 + 64;
+    char *out = (char *)malloc(cap);
+    if (out == NULL) {
+        free(probs);
+        return NULL;
+    }
+
+    int header = snprintf(out, cap, "%lld|", (long long)speech_samples);
+    if (header < 0 || (size_t)header >= cap) {
+        free(out);
+        free(probs);
+        return NULL;
+    }
+    size_t used = (size_t)header;
+    int first = 1;
+    for (uint32_t i = 0; i < num_langs; i++) {
+        float p = probs[i];
+        if (p < 0.0001f) continue;
+        const char *code = tinylid_language(lid, i);
+        if (code == NULL || code[0] == '\0') continue;
+        size_t need = strlen(code) + 16;
+        if (used + need >= cap) {
+            cap = (used + need) * 2;
+            char *grown = (char *)realloc(out, cap);
+            if (grown == NULL) {
+                free(out);
+                free(probs);
+                return NULL;
+            }
+            out = grown;
+        }
+        int wrote = snprintf(out + used, cap - used, "%s%s:%.4f", first ? "" : ",", code, p);
+        if (wrote > 0 && (size_t)wrote < cap - used) {
+            used += (size_t)wrote;
+            first = 0;
+        }
+    }
+
+    free(probs);
+    jstring result = (*env)->NewStringUTF(env, out);
+    free(out);
+    return result;
+}
+
 JNIEXPORT void JNICALL
 Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeLidFree(
     JNIEnv *env,

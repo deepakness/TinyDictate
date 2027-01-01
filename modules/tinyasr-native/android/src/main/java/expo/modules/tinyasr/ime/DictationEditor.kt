@@ -71,6 +71,25 @@ internal class DictationEditor(private val connection: () -> InputConnection?) {
     }
   }
 
+  /**
+   * Atomically replaces the last finished dictation (e.g. after one-tap re-transcription in
+   * another language), verifying the text before the cursor still matches so user edits are never
+   * overwritten. Keeps undo available for the replaced text.
+   */
+  fun replaceLastDictation(newText: String): Boolean {
+    val trimmed = newText.trim()
+    if (trimmed.isEmpty() || inserted.isEmpty() || composing.isNotEmpty()) return false
+    val ic = connection() ?: return false
+    ic.beginBatchEdit()
+    try {
+      if (!deleteInserted(ic)) return false
+      commit(ic, trimmed)
+      return true
+    } finally {
+      ic.endBatchEdit()
+    }
+  }
+
   private fun commit(ic: InputConnection, text: String) {
     val full = leadingSpace(ic, text) + text
     // Replaces the composing region, if there is one.

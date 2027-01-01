@@ -50,7 +50,7 @@ export default function MyWordsScreen() {
         style={styles.input}
         value={draft}
       />
-      <Text style={styles.hint}>Used when quality is set to Fast.</Text>
+      <Text style={styles.hint}>Works with every speech model, offline.</Text>
     </ScrollView>
   );
 }

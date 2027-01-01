@@ -176,4 +176,34 @@ class TranscriptAssemblerTest {
     assembler.applyEventsJson("""[{"type":"commit","words":[{"text":"कल","start":0.1,"end":0.4},{"text":"see","start":2.0,"end":2.4}]}]""")
     assertEquals("Hello. कल", assembler.continueFrom(3.0).replacedAllCommittedText)
   }
+
+  @Test
+  fun boundaryOverlapDeduplicatesRepeatedWordAcrossLanguageSwitch() {
+    val assembler = TranscriptAssembler()
+    assembler.applyEventsJson(
+      """[{"type":"commit","words":[{"text":"Good","start":0.0,"end":0.3},{"text":"morning","start":0.3,"end":0.7}]}]"""
+    )
+    assembler.continueFrom(0.8)
+    val next = assembler.applyEventsJson(
+      """[{"type":"commit","words":[{"text":"morning,","start":0.0,"end":0.2},{"text":"amigos.","start":0.3,"end":0.6}]}]"""
+    )
+    assertEquals(" amigos.", next.newlyCommittedText)
+    assertEquals("Good morning amigos.", next.fullText)
+  }
+
+  @Test
+  fun externalPartialAndCommitSupportSherpaSimulatedStreaming() {
+    val assembler = TranscriptAssembler()
+    val p1 = assembler.setExternalPartialText("Hello")
+    assertEquals("Hello", p1.currentPartialText)
+    assertEquals("Hello", p1.fullText)
+
+    val c1 = assembler.appendExternalText("Hello world.")
+    assertEquals("Hello world.", c1.newlyCommittedText)
+    assertEquals("", c1.currentPartialText)
+
+    val p2 = assembler.setExternalPartialText("Next")
+    assertEquals(" Next", p2.currentPartialText)
+    assertEquals("Hello world. Next", p2.fullText)
+  }
 }

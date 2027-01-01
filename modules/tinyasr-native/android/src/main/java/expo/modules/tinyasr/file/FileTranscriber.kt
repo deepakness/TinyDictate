@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.util.Log
 import expo.modules.tinyasr.engine.AutoDetectPolicy
 import expo.modules.tinyasr.engine.DictationSettings
+import expo.modules.tinyasr.engine.FloatRingBuffer
 import expo.modules.tinyasr.engine.LanguageChoice
 import expo.modules.tinyasr.engine.ModelCatalogNative
 import expo.modules.tinyasr.engine.SherpaCatalogNative
@@ -205,6 +206,7 @@ class FileTranscriber private constructor(context: Context) {
       var lastWordCount = 0
       var lastDetectedLang = ""
       var lastEngineUsed = DictationSettings.ENGINE_TINYASR
+      var lastCheckpointAtMs = SystemClock.elapsedRealtime()
 
       fun publishUpdate(
         state: String,
@@ -237,6 +239,25 @@ class FileTranscriber private constructor(context: Context) {
 
         val displayName = meta?.displayName ?: "audio"
         val sizeBytes = meta?.sizeBytes ?: -1L
+        val nowMs = SystemClock.elapsedRealtime()
+        val shouldCheckpoint = state == "running" &&
+          allSegments.isNotEmpty() &&
+          nowMs - lastCheckpointAtMs >= CHECKPOINT_INTERVAL_MS
+        if (shouldCheckpoint) {
+          lastCheckpointAtMs = nowMs
+          saveTranscript(
+            TranscriptInfo(
+              id = jobId,
+              fileName = displayName,
+              createdAt = System.currentTimeMillis(),
+              durationSeconds = decodedSec,
+              languages = TranscriptStore.languagesOf(allSegments),
+              engineUsed = engineUsed,
+              complete = false
+            ),
+            allSegments
+          )
+        }
         val saved = state != "running" && saveTranscript(
           TranscriptInfo(
             id = jobId,
@@ -329,7 +350,7 @@ class FileTranscriber private constructor(context: Context) {
           SherpaCatalogNative.supportsRequest(sherpaSpec, requestedLang, preferredCodes)
 
         if (useSherpa) {
-          runSherpaFileTranscription(uri, meta, sherpaSpec!!, requestedLang, allSegments, ::publishUpdate)
+          runSherpaFileTranscription(uri, meta, sherpaSpec!!, requestedLang, settings.customWords, allSegments, ::publishUpdate)
         } else {
           runTinyAsrFileTranscription(
             uri,
@@ -555,18 +576,20 @@ class FileTranscriber private constructor(context: Context) {
       var current = activeChoice
       val fixed = current != null
 
-      fun handle(span: AudioSpan) {
+      fun handleSingleSpan(span: AudioSpan) {
         val known = current
         if (known != null && (fixed || !settings.autoSwitchLanguageMidDictation)) {
           builder.add(SpokenSpan(span, known)).forEach(::submit)
           return
         }
-        val measured = TinyAsrNative.nativeLidSpeechSamples(lidPtr, span.pcm, span.pcm.size)
-        val speech = if (measured >= 0) measured else span.pcm.size
+        val analysis = if (lidPtr != 0L) {
+          engine.analyzeLidForFile(span.pcm, candidateCsv, exact = true)
+        } else {
+          null
+        }
+        val speech = analysis?.speechSamples ?: span.pcm.size
         val prediction = if (speech >= AutoDetectPolicy.FILE_MIN_CHECK_SAMPLES) {
-          AutoDetectPolicy.parseRawResult(
-            TinyAsrNative.nativeLidDetect(lidPtr, span.pcm, span.pcm.size, candidateCsv)
-          )
+          analysis?.topPrediction(candidates)
         } else {
           null
         }
@@ -591,6 +614,34 @@ class FileTranscriber private constructor(context: Context) {
         } else {
           builder.add(SpokenSpan(span, choice, heard, speech)).forEach(::submit)
         }
+      }
+
+      fun handle(span: AudioSpan) {
+        // Check long continuous spans (>3.5s) for an internal mid-sentence language switch.
+        if (lidPtr != 0L && !fixed && settings.autoSwitchLanguageMidDictation &&
+          span.pcm.size >= SUB_SPAN_MIN_SAMPLES
+        ) {
+          val mid = span.pcm.size / 2
+          val firstHalf = engine.analyzeLidForFile(span.pcm.copyOfRange(0, mid), candidateCsv, exact = false)
+          val secondHalf = engine.analyzeLidForFile(span.pcm.copyOfRange(mid, span.pcm.size), candidateCsv, exact = false)
+          val top1 = firstHalf?.takeIf { it.speechSamples >= AutoDetectPolicy.FILE_MIN_CHECK_SAMPLES }
+            ?.topPrediction(candidates)
+          val top2 = secondHalf?.takeIf { it.speechSamples >= AutoDetectPolicy.FILE_MIN_CHECK_SAMPLES }
+            ?.topPrediction(candidates)
+          if (top1 != null && top2 != null &&
+            !top1.code.equals(top2.code, ignoreCase = true) &&
+            top1.probability >= SUB_SPAN_SPLIT_CONFIDENCE &&
+            top2.probability >= SUB_SPAN_SPLIT_CONFIDENCE
+          ) {
+            val split = SpeechSplitter.splitAtQuietest(span)
+            if (split != null) {
+              handleSingleSpan(split.first)
+              handleSingleSpan(split.second)
+              return
+            }
+          }
+        }
+        handleSingleSpan(span)
       }
 
       val splitter = SpeechSplitter()
@@ -644,6 +695,7 @@ class FileTranscriber private constructor(context: Context) {
     meta: AudioFileMetadata,
     spec: SherpaModelSpec,
     requestedLang: String,
+    customWords: String,
     allSegments: MutableList<FileTranscriptSegment>,
     publishUpdate: (
       state: String,
@@ -667,14 +719,15 @@ class FileTranscriber private constructor(context: Context) {
     var detectedLang = if (spec.languages.size == 1 && spec.languages[0] != "*") spec.languages[0] else ""
     val startedAtMs = SystemClock.elapsedRealtime()
     var lastEmitAtMs = 0L
-    val pending = ArrayList<Float>(SherpaOnnxBackend.VAD_WINDOW_SIZE * 4)
+    val pending = FloatRingBuffer(SherpaOnnxBackend.VAD_WINDOW_SIZE * 4)
+    val vadWindow = FloatArray(SherpaOnnxBackend.VAD_WINDOW_SIZE)
 
     fun drainVadSegments() {
       while (!vad.empty() && !cancelled.get()) {
         val seg = vad.front()
         vad.pop()
         if (seg.samples.size < 1_600) continue
-        val out = engine.sherpaBackend.decodeSegment(seg.samples)
+        val out = engine.sherpaBackend.decodeSegment(seg.samples, customWords)
         if (!out.detectedLanguage.isNullOrBlank()) {
           detectedLang = out.detectedLanguage
         }
@@ -740,11 +793,10 @@ class FileTranscriber private constructor(context: Context) {
       uri = uri,
       isCancelled = { cancelled.get() }
     ) { chunk, decodedSec ->
-      for (s in chunk) pending.add(s)
+      pending.push(chunk)
       while (pending.size >= SherpaOnnxBackend.VAD_WINDOW_SIZE && !cancelled.get()) {
-        val win = FloatArray(SherpaOnnxBackend.VAD_WINDOW_SIZE) { pending[it] }
-        pending.subList(0, SherpaOnnxBackend.VAD_WINDOW_SIZE).clear()
-        vad.acceptWaveform(win)
+        pending.pollInto(vadWindow, SherpaOnnxBackend.VAD_WINDOW_SIZE)
+        vad.acceptWaveform(vadWindow)
         drainVadSegments()
       }
       emitProgress(decodedSec)
@@ -757,10 +809,9 @@ class FileTranscriber private constructor(context: Context) {
     }
 
     if (pending.isNotEmpty()) {
-      val tail = FloatArray(SherpaOnnxBackend.VAD_WINDOW_SIZE) {
-        if (it < pending.size) pending[it] else 0f
-      }
-      vad.acceptWaveform(tail)
+      vadWindow.fill(0f)
+      pending.pollInto(vadWindow, SherpaOnnxBackend.VAD_WINDOW_SIZE)
+      vad.acceptWaveform(vadWindow)
       pending.clear()
     }
     vad.flush()
@@ -786,7 +837,10 @@ class FileTranscriber private constructor(context: Context) {
   companion object {
     private const val TAG = "FileTranscriber"
     private const val EMIT_INTERVAL_MS = 250L
+    private const val CHECKPOINT_INTERVAL_MS = 30_000L
     private const val FILE_MAX_UNDECIDED_SAMPLES = 16_000 * 12
+    private const val SUB_SPAN_MIN_SAMPLES = 16_000 * 7 / 2 // 3.5 s
+    private const val SUB_SPAN_SPLIT_CONFIDENCE = 0.72f
     private const val MIN_PARALLEL_SECONDS = 45.0
 
     /** More cores only make the phone hotter, which slows all of them down. */

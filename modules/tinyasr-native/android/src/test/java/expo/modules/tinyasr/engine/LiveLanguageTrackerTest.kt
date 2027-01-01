@@ -217,4 +217,50 @@ class LiveLanguageTrackerTest {
     val again = speak(30, hi)!!
     assertEquals(true, again.startSample >= switch.startSample)
   }
+
+  @Test
+  fun singlePassCusumDetectsSustainedSwitchInOneAnalyzerCallPerCheck() {
+    var calls = 0
+    var currentProbs = mapOf("en" to 0.90f, "es" to 0.05f, "hi" to 0.05f)
+    val singlePass = LiveLanguageTracker.withAnalyzer(
+      candidates = listOf(en, hi, es),
+      analyze = { pcm, _, _ ->
+        calls++
+        AutoDetectPolicy.LidAnalysis(pcm.count { it != 0f }, currentProbs)
+      }
+    )
+
+    var w = 0
+    repeat(16) { singlePass.push(FloatArray(1600) { 0.1f }, en, ++w) }
+    val callsBefore = calls
+    currentProbs = mapOf("es" to 0.45f, "en" to 0.02f, "hi" to 0.02f)
+
+    var switched: LiveLanguageTracker.Switch? = null
+    repeat(20) {
+      if (switched == null) {
+        switched = singlePass.push(FloatArray(1600) { 0.1f }, en, ++w)
+      }
+    }
+    assertNotNull(switched)
+    assertEquals(es, switched!!.choice)
+    // CUSUM with 0.45 vs 0.02 triggers in just 3 single-pass calls (instead of 2x neural calls per check).
+    assertEquals(true, (calls - callsBefore) <= 4)
+  }
+
+  @Test
+  fun staleAsyncCheckIsIgnoredAfterExternalSwitch() {
+    val asyncTracker = LiveLanguageTracker.withAnalyzer(
+      candidates = listOf(en, hi, es),
+      analyze = { _, _, _ -> null }
+    )
+    var req: LiveLanguageTracker.CheckRequest? = null
+    repeat(16) {
+      val r = asyncTracker.pushAndPrepareCheck(FloatArray(1600) { 0.1f }, en, it + 1)
+      if (r != null) req = r
+    }
+    assertNotNull(req)
+    asyncTracker.markExternalSwitch()
+    val staleResult = AutoDetectPolicy.LidAnalysis(16_000, mapOf("es" to 0.99f, "en" to 0.01f))
+    assertNull(asyncTracker.applyAnalysis(req!!, staleResult, en))
+  }
 }

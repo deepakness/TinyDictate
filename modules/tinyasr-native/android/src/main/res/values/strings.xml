@@ -8,6 +8,7 @@
     <string name="td_status_finishing">Finishing up…</string>
     <string name="td_status_undone">Dictation removed</string>
     <string name="td_status_undo_failed">Can’t undo, the text has changed</string>
+    <string name="td_status_retranscribing">Re-transcribing in %1$s…</string>
 
     <!-- Voice keyboard: keys -->
     <string name="td_cd_start">Start dictation</string>

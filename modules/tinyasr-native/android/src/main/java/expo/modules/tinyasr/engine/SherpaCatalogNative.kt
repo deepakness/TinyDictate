@@ -42,6 +42,12 @@ data class SherpaModelSpec(
   val totalBytes: Long
     get() = files.sumOf { it.bytes }
 
+  /** Models fast enough to emit periodic simulated-streaming partials while speech is active. */
+  val supportsLivePartials: Boolean
+    get() = kind == SherpaModelKind.MOONSHINE_V2 ||
+      kind == SherpaModelKind.SENSE_VOICE ||
+      kind == SherpaModelKind.CANARY
+
   fun fileUrl(remoteName: String): String =
     "https://huggingface.co/$hfRepo/resolve/main/$remoteName"
 }

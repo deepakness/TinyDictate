@@ -116,4 +116,20 @@ class DictationEditorTest {
     editor.apply(delta(commit = "कल"))
     assertEquals("Hi. कल", field.content)
   }
+
+  @Test
+  fun replaceLastDictationSwapsTextAtomicallyAndRespectsManualEdits() {
+    val field = FakeField("Hi.")
+    val editor = DictationEditor { field.connection }
+    editor.apply(delta(commit = "Wrong text"))
+    editor.finish()
+    assertTrue(editor.replaceLastDictation("सही शब्द"))
+    assertEquals("Hi. सही शब्द", field.content)
+    assertTrue(editor.canUndo)
+
+    // Manual edit prevents destructive replacement
+    field.text += "!"
+    assertFalse(editor.replaceLastDictation("Other"))
+    assertEquals("Hi. सही शब्द!", field.content)
+  }
 }

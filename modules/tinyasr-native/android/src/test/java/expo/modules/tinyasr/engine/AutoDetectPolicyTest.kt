@@ -93,4 +93,34 @@ class AutoDetectPolicyTest {
     )
     assertEquals("hi", switch.code)
   }
+
+  @Test
+  fun parseAnalysisAndMarginAwareInitialDecision() {
+    val parsed = AutoDetectPolicy.parseAnalysis("18400|hi:0.6000,en:0.0400,other:0.3600")!!
+    assertEquals(18400, parsed.speechSamples)
+    assertEquals(0.60f, parsed.probabilityFor(hi), 0.001f)
+    assertEquals(0.04f, parsed.probabilityFor(en), 0.001f)
+
+    // Clear 15x top-1/top-2 margin confirms immediately even below 0.70.
+    val clearMargin = AutoDetectPolicy.decideInitialFromAnalysis(
+      analysis = parsed,
+      candidates = candidates,
+      lastDetectedCode = "en",
+      activePackFile = en.packFile,
+      force = false
+    )
+    assertTrue(clearMargin is AutoDetectPolicy.Decision.Pick)
+    assertEquals("hi", (clearMargin as AutoDetectPolicy.Decision.Pick).choice.code)
+
+    // Close top-2 competition waits for more speech even near 0.65.
+    val closeRace = AutoDetectPolicy.parseAnalysis("18400|hi:0.6500,en:0.3400")!!
+    val waiting = AutoDetectPolicy.decideInitialFromAnalysis(
+      analysis = closeRace,
+      candidates = candidates,
+      lastDetectedCode = "en",
+      activePackFile = en.packFile,
+      force = false
+    )
+    assertTrue(waiting is AutoDetectPolicy.Decision.WaitForMoreSpeech)
+  }
 }

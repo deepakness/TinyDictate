@@ -36,6 +36,7 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
   private lateinit var engine: TinyAsrEngine
 
   private var keyboard: VoiceKeyboardView? = null
+  private var lastTheme: KeyboardTheme? = null
   private val editor = DictationEditor { currentInputConnection }
 
   private var phase = Phase.IDLE
@@ -53,8 +54,8 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
 
   override fun onCreateInputView(): View = buildKeyboard()
 
-  private fun buildKeyboard(): VoiceKeyboardView {
-    val theme = KeyboardTheme.resolve(this)
+  private fun buildKeyboard(theme: KeyboardTheme = KeyboardTheme.resolve(this)): VoiceKeyboardView {
+    lastTheme = theme
     window?.window?.let { w ->
       @Suppress("DEPRECATION")
       w.navigationBarColor = theme.background
@@ -74,13 +75,25 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
       return
     }
 
-    // Rebuilt on every appearance so theme changes made in the app show up right away.
-    setInputView(buildKeyboard())
+    // Reuse the existing keyboard view unless the resolved light/dark theme actually changed.
+    val theme = KeyboardTheme.resolve(this)
+    if (keyboard == null || lastTheme != theme) {
+      setInputView(buildKeyboard(theme))
+    } else {
+      keyboard?.closeLanguages()
+      keyboard?.showUndo(false)
+      keyboard?.showPhase(Phase.IDLE)
+    }
     editor.reset()
+    engine.clearRecentUtteranceAudio()
     keyboard?.showEnterKey(enterKeyFor(info))
     refreshLanguage()
-    if (refreshNotice() && DictationSettings.load(this).autoStartListening && !isPasswordField(info)) {
+    val ready = refreshNotice()
+    if (ready && DictationSettings.load(this).autoStartListening && !isPasswordField(info)) {
       startListening()
+    } else if (ready) {
+      // Pre-warm the active speech pack and TinyLID so tapping the mic starts instantly.
+      engine.warmUp()
     }
   }
 
@@ -219,11 +232,19 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
     detectedLanguage = null
     refreshLanguage()
     setPhase(Phase.PREPARING)
+    val contextText = try {
+      currentInputConnection?.getTextBeforeCursor(240, 0)?.toString()
+    } catch (_: Throwable) {
+      null
+    }
+    val appPackage = currentInputEditorInfo?.packageName
     engine.startDictation(
       listener = SessionListener(++session),
       packFileOverride = settings.activePackFile,
       languageOverride = settings.activeLanguage,
-      autoStopOnSilenceOverride = settings.autoStopOnSilence
+      autoStopOnSilenceOverride = settings.autoStopOnSilence,
+      contextText = contextText,
+      appPackage = appPackage
     )
   }
 
@@ -264,6 +285,7 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
 
   private fun forgetDictation() {
     editor.reset()
+    engine.clearRecentUtteranceAudio()
     keyboard?.showUndo(false)
   }
 
@@ -332,6 +354,31 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
       editor.finish()
       stopEngine()
       startListening()
+      return
+    }
+    // One-tap re-transcribe: if the user just finished dictating and picks a specific language,
+    // re-decode the buffered audio in that language and replace the inserted text in place.
+    val newPack = patch["activePackFile"] as? String
+    val newLang = patch["activeLanguage"] as? String
+    if (!newPack.isNullOrBlank() &&
+      !newLang.isNullOrBlank() &&
+      !newLang.equals(DictationSettings.LANG_AUTO, ignoreCase = true) &&
+      editor.canUndo &&
+      engine.hasRecentUtteranceAudio()
+    ) {
+      val currentSession = session
+      val label = ModelCatalogNative.labelFor(newLang)
+      keyboard?.showMessage(getString(R.string.td_status_retranscribing, label))
+      engine.retranscribeLastUtterance(newPack, newLang) { result ->
+        mainHandler.post {
+          if (currentSession != session || phase != Phase.IDLE) return@post
+          result.onSuccess { text ->
+            if (text.isNotEmpty() && editor.replaceLastDictation(text)) {
+              keyboard?.showUndo(editor.canUndo)
+            }
+          }
+        }
+      }
     }
   }
 
