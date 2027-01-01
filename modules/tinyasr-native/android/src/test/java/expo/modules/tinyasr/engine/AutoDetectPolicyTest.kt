@@ -123,4 +123,23 @@ class AutoDetectPolicyTest {
     )
     assertTrue(waiting is AutoDetectPolicy.Decision.WaitForMoreSpeech)
   }
+
+  @Test
+  fun sameAcousticScriptVariantsDoNotDiluteTopTwoMargin() {
+    val uzLatn = LanguageChoice("uz.tzf", "uz-Latn", "Uzbek (Latin)")
+    val uzCyrl = LanguageChoice("uz.tzf", "uz-Cyrl", "Uzbek (Cyrillic)")
+    val analysis = AutoDetectPolicy.parseAnalysis("18400|uz:0.6200,en:0.0300")!!
+    val decision = AutoDetectPolicy.decideInitialFromAnalysis(
+      analysis = analysis,
+      candidates = listOf(uzLatn, uzCyrl, en),
+      lastDetectedCode = "en",
+      activePackFile = en.packFile,
+      force = false,
+      contextText = "Салом дўстлар"
+    )
+    assertTrue(decision is AutoDetectPolicy.Decision.Pick)
+    val pick = decision as AutoDetectPolicy.Decision.Pick
+    assertEquals("uz-Cyrl", pick.choice.code)
+    assertTrue(pick.confident)
+  }
 }

@@ -54,13 +54,17 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
 
   override fun onCreateInputView(): View = buildKeyboard()
 
-  private fun buildKeyboard(theme: KeyboardTheme = KeyboardTheme.resolve(this)): VoiceKeyboardView {
-    lastTheme = theme
+  private fun applyNavBarTheme(theme: KeyboardTheme) {
     window?.window?.let { w ->
       @Suppress("DEPRECATION")
       w.navigationBarColor = theme.background
       WindowInsetsControllerCompat(w, w.decorView).isAppearanceLightNavigationBars = !theme.isDark
     }
+  }
+
+  private fun buildKeyboard(theme: KeyboardTheme = KeyboardTheme.resolve(this)): VoiceKeyboardView {
+    lastTheme = theme
+    applyNavBarTheme(theme)
     return VoiceKeyboardView(this, theme, this).also { keyboard = it }
   }
 
@@ -80,6 +84,7 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
     if (keyboard == null || lastTheme != theme) {
       setInputView(buildKeyboard(theme))
     } else {
+      applyNavBarTheme(theme)
       keyboard?.closeLanguages()
       keyboard?.showUndo(false)
       keyboard?.showPhase(Phase.IDLE)
@@ -345,6 +350,8 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
     settings.activeLanguage.equals(DictationSettings.LANG_AUTO, ignoreCase = true)
 
   private fun selectLanguage(patch: Map<String, Any?>) {
+    val previous = DictationSettings.load(this)
+    val previousEffectiveLang = if (isAuto(previous)) previous.lastDetectedLanguage else previous.activeLanguage
     DictationSettings.update(this, patch)
     keyboard?.closeLanguages()
     detectedLanguage = null
@@ -356,13 +363,17 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
       startListening()
       return
     }
-    // One-tap re-transcribe: if the user just finished dictating and picks a specific language,
-    // re-decode the buffered audio in that language and replace the inserted text in place.
+    // One-tap re-transcribe: if the user just finished dictating and picks a different concrete
+    // language, re-decode the buffered audio in that language and replace the text in place.
     val newPack = patch["activePackFile"] as? String
     val newLang = patch["activeLanguage"] as? String
+    val sameLanguageAsLast = !newLang.isNullOrBlank() &&
+      newLang.equals(previousEffectiveLang, ignoreCase = true) &&
+      (isAuto(previous) || newPack == previous.activePackFile)
     if (!newPack.isNullOrBlank() &&
       !newLang.isNullOrBlank() &&
       !newLang.equals(DictationSettings.LANG_AUTO, ignoreCase = true) &&
+      !sameLanguageAsLast &&
       editor.canUndo &&
       engine.hasRecentUtteranceAudio()
     ) {
@@ -372,11 +383,18 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
       engine.retranscribeLastUtterance(newPack, newLang) { result ->
         mainHandler.post {
           if (currentSession != session || phase != Phase.IDLE) return@post
-          result.onSuccess { text ->
-            if (text.isNotEmpty() && editor.replaceLastDictation(text)) {
+          result.fold(
+            onSuccess = { text ->
+              if (text.isNotEmpty()) {
+                editor.replaceLastDictation(text)
+              }
+              keyboard?.showPhase(Phase.IDLE)
               keyboard?.showUndo(editor.canUndo)
+            },
+            onFailure = { err ->
+              keyboard?.showMessage(err.message ?: "Could not re-transcribe.", isError = true)
             }
-          }
+          )
         }
       }
     }

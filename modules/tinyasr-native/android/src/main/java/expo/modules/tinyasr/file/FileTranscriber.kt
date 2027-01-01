@@ -258,6 +258,13 @@ class FileTranscriber private constructor(context: Context) {
             allSegments
           )
         }
+        if (state != "running" && discardText) {
+          // Remove any earlier periodic checkpoint if this run was cancelled to restart cleanly.
+          try {
+            transcripts.delete(jobId)
+          } catch (_: Throwable) {
+          }
+        }
         val saved = state != "running" && saveTranscript(
           TranscriptInfo(
             id = jobId,
@@ -576,13 +583,13 @@ class FileTranscriber private constructor(context: Context) {
       var current = activeChoice
       val fixed = current != null
 
-      fun handleSingleSpan(span: AudioSpan) {
+      fun handleSingleSpan(span: AudioSpan, precomputed: AutoDetectPolicy.LidAnalysis? = null) {
         val known = current
         if (known != null && (fixed || !settings.autoSwitchLanguageMidDictation)) {
           builder.add(SpokenSpan(span, known)).forEach(::submit)
           return
         }
-        val analysis = if (lidPtr != 0L) {
+        val analysis = precomputed ?: if (lidPtr != 0L) {
           engine.analyzeLidForFile(span.pcm, candidateCsv, exact = true)
         } else {
           null
@@ -617,9 +624,24 @@ class FileTranscriber private constructor(context: Context) {
       }
 
       fun handle(span: AudioSpan) {
-        // Check long continuous spans (>3.5s) for an internal mid-sentence language switch.
+        val known = current
+        if (known != null && (fixed || !settings.autoSwitchLanguageMidDictation)) {
+          builder.add(SpokenSpan(span, known)).forEach(::submit)
+          return
+        }
+        val analysis = if (lidPtr != 0L) {
+          engine.analyzeLidForFile(span.pcm, candidateCsv, exact = true)
+        } else {
+          null
+        }
+        // Only check halves of long continuous spans (>3.5s) when whole-span confidence is diluted,
+        // so monolingual spans incur zero extra LID calls.
+        val wholeTop = analysis?.topTwo(candidates)
+        val wholeP1 = wholeTop?.first?.second ?: 0f
+        val wholeP2 = wholeTop?.second?.second ?: 0f
+        val looksMixed = wholeP1 < SUB_SPAN_MONO_CONFIDENCE || wholeP2 >= SUB_SPAN_RIVAL_THRESHOLD
         if (lidPtr != 0L && !fixed && settings.autoSwitchLanguageMidDictation &&
-          span.pcm.size >= SUB_SPAN_MIN_SAMPLES
+          span.pcm.size >= SUB_SPAN_MIN_SAMPLES && looksMixed
         ) {
           val mid = span.pcm.size / 2
           val firstHalf = engine.analyzeLidForFile(span.pcm.copyOfRange(0, mid), candidateCsv, exact = false)
@@ -641,7 +663,7 @@ class FileTranscriber private constructor(context: Context) {
             }
           }
         }
-        handleSingleSpan(span)
+        handleSingleSpan(span, precomputed = analysis)
       }
 
       val splitter = SpeechSplitter()
@@ -840,6 +862,8 @@ class FileTranscriber private constructor(context: Context) {
     private const val CHECKPOINT_INTERVAL_MS = 30_000L
     private const val FILE_MAX_UNDECIDED_SAMPLES = 16_000 * 12
     private const val SUB_SPAN_MIN_SAMPLES = 16_000 * 7 / 2 // 3.5 s
+    private const val SUB_SPAN_MONO_CONFIDENCE = 0.90f
+    private const val SUB_SPAN_RIVAL_THRESHOLD = 0.12f
     private const val SUB_SPAN_SPLIT_CONFIDENCE = 0.72f
     private const val MIN_PARALLEL_SECONDS = 45.0
 

@@ -593,7 +593,7 @@ class TinyAsrEngine private constructor(context: Context) {
         drainAudioQueueLocked(allowAutoStop = false)
         // If user stopped before speculative initial confirmation completed, resolve it now.
         val pendingSpec = speculativeState
-        if (pendingSpec != null && pendingSpec.bufferedChunks.size >= 4) {
+        if (pendingSpec != null && pendingSpec.hasSpoken && pendingSpec.bufferedChunks.size >= 4) {
           resolveSpeculativeSyncLocked(pendingSpec, force = true)
         }
         speculativeState = null

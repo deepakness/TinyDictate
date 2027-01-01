@@ -451,13 +451,20 @@ internal class LiveLanguageTracker private constructor(
     const val CONFIDENCE_RETURN = 0.60f
 
     /**
-     * True when [current] already writes what is spoken in [heard]. The Hindi model writes English
-     * words and whole English sentences correctly, and people mix the two constantly, so leaving
-     * it for English would only add mistakes at every change.
+     * True when [current] already writes what is spoken in [heard], or when both are spelling /
+     * dialect variants of the same spoken language that TinyLID cannot distinguish acoustically
+     * (e.g. `uz-Latn` vs `uz-Cyrl`, `zh-Hans` vs `zh-Hant`, `sr` vs `sr_latn`, `ar` vs `ar-EG`;
+     * Kurdish `ku-Sorani` and `ku-Kurmanji` are acoustically distinct in TinyLID and excluded).
      */
-    fun isCovered(current: LanguageChoice, heard: LanguageChoice): Boolean =
-      isSame(current, heard) ||
-        (current.code.equals("hi", ignoreCase = true) && heard.code.equals("en", ignoreCase = true))
+    fun isCovered(current: LanguageChoice, heard: LanguageChoice): Boolean {
+      if (isSame(current, heard)) return true
+      if (current.code.equals("hi", ignoreCase = true) && heard.code.equals("en", ignoreCase = true)) {
+        return true
+      }
+      val curBase = current.code.lowercase().substringBefore('-').substringBefore('_')
+      val heardBase = heard.code.lowercase().substringBefore('-').substringBefore('_')
+      return current.packFile == heard.packFile && curBase == heardBase && curBase != "ku"
+    }
 
     private fun isSame(a: LanguageChoice, b: LanguageChoice): Boolean =
       a.code.equals(b.code, ignoreCase = true) && a.packFile == b.packFile

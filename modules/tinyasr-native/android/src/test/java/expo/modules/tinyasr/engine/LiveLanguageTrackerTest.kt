@@ -263,4 +263,18 @@ class LiveLanguageTrackerTest {
     val staleResult = AutoDetectPolicy.LidAnalysis(16_000, mapOf("es" to 0.99f, "en" to 0.01f))
     assertNull(asyncTracker.applyAnalysis(req!!, staleResult, en))
   }
+
+  @Test
+  fun samePackAcousticVariantsNeverOscillate() {
+    val uzLatn = LanguageChoice("uz.tzf", "uz-Latn", "Uzbek (Latin)")
+    val uzCyrl = LanguageChoice("uz.tzf", "uz-Cyrl", "Uzbek (Cyrillic)")
+    val variantTracker = LiveLanguageTracker.withAnalyzer(
+      candidates = listOf(uzLatn, uzCyrl, en),
+      analyze = { pcm, _, _ -> AutoDetectPolicy.LidAnalysis(pcm.count { it != 0f }, mapOf("uz" to 0.98f, "en" to 0.02f)) }
+    )
+    var w = 0
+    repeat(40) {
+      assertNull(variantTracker.push(FloatArray(1600) { 0.1f }, uzCyrl, ++w))
+    }
+  }
 }

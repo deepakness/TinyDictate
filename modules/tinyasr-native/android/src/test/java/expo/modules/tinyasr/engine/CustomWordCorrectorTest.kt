@@ -33,4 +33,13 @@ class CustomWordCorrectorTest {
       CustomWordCorrector.apply("Go fast to the bus.", words)
     )
   }
+
+  @Test
+  fun preservesIndicVowelMatrasAndCombiningMarks() {
+    val words = "दीपक, बेंगलुरु"
+    assertEquals(
+      "नमस्ते दीपा और दीपक, बेंगलुरु में मिलते हैं।",
+      CustomWordCorrector.apply("नमस्ते दीपा और दीपक, बेंगलुरु में मिलते हैं।", words)
+    )
+  }
 }

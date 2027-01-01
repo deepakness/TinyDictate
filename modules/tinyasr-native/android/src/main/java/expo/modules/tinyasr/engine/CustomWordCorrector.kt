@@ -117,11 +117,19 @@ object CustomWordCorrector {
 
   private data class TokenParts(val leading: String, val core: String, val trailing: String)
 
+  private fun isWordChar(c: Char): Boolean {
+    if (c.isLetterOrDigit()) return true
+    val type = Character.getType(c).toByte()
+    return type == Character.NON_SPACING_MARK ||
+      type == Character.COMBINING_SPACING_MARK ||
+      type == Character.ENCLOSING_MARK
+  }
+
   private fun splitPunctuation(token: String): TokenParts {
     var start = 0
-    while (start < token.length && !token[start].isLetterOrDigit()) start++
+    while (start < token.length && !isWordChar(token[start])) start++
     var end = token.length
-    while (end > start && !token[end - 1].isLetterOrDigit()) end--
+    while (end > start && !isWordChar(token[end - 1])) end--
     return TokenParts(
       leading = token.substring(0, start),
       core = token.substring(start, end),
@@ -130,7 +138,7 @@ object CustomWordCorrector {
   }
 
   private fun normalize(s: String): String =
-    s.lowercase().filter { it.isLetterOrDigit() || it == ' ' }.trim()
+    s.lowercase().filter { isWordChar(it) || it == ' ' }.trim()
 
   private fun isCloseMatch(a: String, b: String, allowMulti: Boolean): Boolean {
     if (a.isEmpty() || b.isEmpty()) return false

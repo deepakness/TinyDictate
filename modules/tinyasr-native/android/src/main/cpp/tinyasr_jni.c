@@ -280,6 +280,9 @@ Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeSessionPush(
     }
 
     jsize arr_len = (*env)->GetArrayLength(env, j_pcm);
+    if (arr_len <= 0) {
+        return (*env)->NewStringUTF(env, "[]");
+    }
     size_t n = (size_t)(length < arr_len ? length : arr_len);
 
     jfloat *pcm = (*env)->GetFloatArrayElements(env, j_pcm, NULL);
@@ -410,6 +413,7 @@ Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeFilePush(
     tinyasr_file *file = (tinyasr_file *)(uintptr_t)file_ptr;
     if (file == NULL || j_pcm == NULL || length <= 0) return;
     jsize arr_len = (*env)->GetArrayLength(env, j_pcm);
+    if (arr_len <= 0) return;
     size_t n = (size_t)(length < arr_len ? length : arr_len);
     jfloat *pcm = (*env)->GetFloatArrayElements(env, j_pcm, NULL);
     if (pcm == NULL) return;
@@ -708,6 +712,9 @@ Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeLidDetect(
     }
 
     jsize arr_len = (*env)->GetArrayLength(env, j_pcm);
+    if (arr_len <= 0) {
+        return NULL;
+    }
     size_t n = (size_t)(length < arr_len ? length : arr_len);
     jfloat *pcm = (*env)->GetFloatArrayElements(env, j_pcm, NULL);
     if (pcm == NULL) {
@@ -752,6 +759,9 @@ Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeLidSpeechSamples(
         return -1;
     }
     jsize arr_len = (*env)->GetArrayLength(env, j_pcm);
+    if (arr_len <= 0) {
+        return -1;
+    }
     size_t n = (size_t)(length < arr_len ? length : arr_len);
     jfloat *pcm = (*env)->GetFloatArrayElements(env, j_pcm, NULL);
     if (pcm == NULL) {
@@ -799,6 +809,9 @@ Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeLidAnalyze(
     }
 
     jsize arr_len = (*env)->GetArrayLength(env, j_pcm);
+    if (arr_len <= 0) {
+        return NULL;
+    }
     size_t n = (size_t)(length < arr_len ? length : arr_len);
     jfloat *pcm = (*env)->GetFloatArrayElements(env, j_pcm, NULL);
     if (pcm == NULL) {

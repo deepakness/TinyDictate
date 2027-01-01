@@ -34,11 +34,9 @@ object AutoDetectPolicy {
     val speechSamples: Int,
     val probabilities: Map<String, Float>
   ) {
-    fun probabilityFor(choice: LanguageChoice): Float {
-      probabilities[choice.code]?.let { return it }
-      probabilities.entries.firstOrNull { it.key.equals(choice.code, ignoreCase = true) }?.let {
-        return it.value
-      }
+    private fun matchedKeyFor(choice: LanguageChoice): String? {
+      if (probabilities.containsKey(choice.code)) return choice.code
+      probabilities.keys.firstOrNull { it.equals(choice.code, ignoreCase = true) }?.let { return it }
       val base = choice.code.substringBefore('-').substringBefore('_')
       return probabilities.entries
         .filter {
@@ -46,16 +44,31 @@ object AutoDetectPolicy {
             it.key.startsWith("$base-", ignoreCase = true) ||
             it.key.startsWith("${base}_", ignoreCase = true)
         }
-        .maxOfOrNull { it.value } ?: 0f
+        .maxByOrNull { it.value }
+        ?.key
     }
 
-    /** Returns `(top1, top2)` ranked among [candidates], deduplicated by choice. */
+    fun probabilityFor(choice: LanguageChoice): Float =
+      matchedKeyFor(choice)?.let { probabilities[it] } ?: 0f
+
+    /**
+     * Returns `(top1, top2)` ranked among [candidates], collapsing spelling/dialect variants that
+     * map to the exact same TinyLID acoustic class so they never compete against each other in
+     * margin checks.
+     */
     fun topTwo(candidates: List<LanguageChoice>): Pair<Pair<LanguageChoice, Float>?, Pair<LanguageChoice, Float>?> {
       if (candidates.isEmpty() || probabilities.isEmpty()) return null to null
-      val ranked = candidates
-        .map { it to probabilityFor(it) }
-        .filter { it.second > 0f }
-        .sortedByDescending { it.second }
+      val seenAcousticKeys = HashSet<String>()
+      val ranked = ArrayList<Pair<LanguageChoice, Float>>()
+      for (choice in candidates) {
+        val key = matchedKeyFor(choice) ?: continue
+        val p = probabilities[key] ?: continue
+        if (p <= 0f) continue
+        if (seenAcousticKeys.add(key.lowercase())) {
+          ranked.add(choice to p)
+        }
+      }
+      ranked.sortByDescending { it.second }
       return ranked.getOrNull(0) to ranked.getOrNull(1)
     }
 
