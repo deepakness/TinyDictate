@@ -14,7 +14,7 @@ import {
 } from '@/components/ui';
 import { modelUsedForAuto } from '@/data/extraModels';
 import type { Language } from '@/data/languages';
-import { engineForLanguage, qualityLabel, qualityOptions } from '@/data/quality';
+import { engineForLanguage, engineLabel, qualityOptions } from '@/data/quality';
 import { useAppState } from '@/state/AppState';
 import { makeStyles, useTheme } from '@/theme';
 
@@ -53,6 +53,15 @@ export default function LanguagesScreen() {
           onPress={() => router.push('/add-languages')}
         />
 
+        <Section>
+          <Row
+            title="Speech models"
+            detail="See all models and download more accurate ones"
+            trailing={<Chevron />}
+            onPress={() => router.push('/models')}
+          />
+        </Section>
+
         {languages.length > 1 ? (
           <Section title="When you speak more than one">
             <SwitchRow
@@ -76,7 +85,6 @@ function LanguageRow({ language }: { language: Language }) {
   const { colors } = useTheme();
   const styles = useStyles();
   const {
-    deviceRamGb,
     settings,
     languages,
     installedFiles,
@@ -115,32 +123,31 @@ function LanguageRow({ language }: { language: Language }) {
   const codes = languages.map((l) => l.code);
   const options = qualityOptions(language.code, codes);
   const engine = engineForLanguage(language.code, settings.activeEngine, installedSherpaIds);
-  const better = [options.more, options.most].find((m) => m && sherpaDownloads[m.id]);
+  const pending = [options.more, options.most, ...options.others].find(
+    (m) => m && sherpaDownloads[m.id]
+  );
   const detail = () => {
-    const label = qualityLabel(engine, options);
-    if (better) {
-      const { status, progress } = sherpaDownloads[better.id];
-      const name = qualityLabel(better, options);
+    const label = `Speech model: ${engineLabel(engine.id)}`;
+    if (pending) {
+      const { status, progress } = sherpaDownloads[pending.id];
+      const name = engineLabel(pending.id);
       return status === 'active'
-        ? `${label}. Downloading ${name.toLowerCase()}, ${Math.round(progress * 100)}%`
-        : `${label}. The ${name.toLowerCase()} download stopped`;
+        ? `${label}. Downloading ${name}, ${Math.round(progress * 100)}%`
+        : `${label}. The ${name} download stopped`;
     }
-    if (!modelUsedForAuto(engine, codes)) return `${label}. Fast with Auto-detect`;
-    if (
-      engine.backend === 'tinyasr' &&
-      options.more &&
-      options.more.recommendedMinRamGb <= deviceRamGb
-    ) {
-      return `${label}. A more accurate option is available`;
-    }
-    return label;
+    return modelUsedForAuto(engine, codes) ? label : `${label}. Fast with Auto-detect`;
   };
   return (
     <Row
       title={language.label}
       detail={detail()}
-      trailing={<Chevron />}
-      accessibilityLabel={`${language.label}, ${detail()}`}
+      trailing={
+        <View style={styles.change}>
+          <Text style={styles.changeText}>Change</Text>
+          <Chevron />
+        </View>
+      }
+      accessibilityLabel={`${language.label}, ${detail()}. Change`}
       detailColor={colors.textMuted}
       onPress={() => router.push({ pathname: '/quality', params: { key: language.key } })}
     />
@@ -152,6 +159,8 @@ const useStyles = makeStyles((c) => ({
   content: { flexGrow: 1, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 20, gap: 18 },
   downloading: { paddingBottom: 6 },
   bar: { marginHorizontal: 16, marginBottom: 8 },
+  change: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  changeText: { color: c.accent, fontSize: 15, fontWeight: '500' },
   failed: { gap: 14, padding: 16, borderRadius: 18, backgroundColor: c.dangerSoft },
   failedText: { color: c.danger, fontSize: 15, lineHeight: 21 },
   empty: { color: c.textMuted, fontSize: 16, lineHeight: 23, textAlign: 'center', padding: 24 },

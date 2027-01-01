@@ -13,7 +13,14 @@ import {
   modelUsedForAuto,
 } from '../src/data/extraModels';
 import { ALL_LANGUAGES } from '../src/data/languages';
-import { engineForLanguage, engineLabel, qualityOptions } from '../src/data/quality';
+import {
+  chosenModel,
+  engineForLanguage,
+  engineLabel,
+  isFilesFirst,
+  modelsForLanguages,
+  qualityOptions,
+} from '../src/data/quality';
 import {
   fileTitle,
   formatDuration,
@@ -157,4 +164,30 @@ test('a language falls back to Fast when the chosen model cannot be used for it'
   assert.equal(engineForLanguage('hi', 'moonshine-base-en', ['moonshine-base-en']).id, 'tinyasr');
   assert.equal(engineLabel('tinyasr'), 'Fast');
   assert.equal(engineLabel('whisper-small'), 'Whisper Small');
+});
+
+test('the Speech models screen lists every model once', () => {
+  const all = EXTRA_MODELS.map((m) => m.id).sort();
+  const ids = (models: { id: string }[]) => models.map((m) => m.id);
+  for (const codes of [[], ['hi'], ['en', 'hi'], ['or'], ALL_LANGUAGES.map((l) => l.code)]) {
+    const { usable, other } = modelsForLanguages(codes);
+    assert.deepEqual([...ids(usable), ...ids(other)].sort(), all, codes.join());
+    for (const model of usable) assert.ok(codes.some((c) => modelSupportsLanguage(model, c)));
+    for (const model of other) assert.ok(!codes.some((c) => modelSupportsLanguage(model, c)));
+  }
+  assert.deepEqual(ids(modelsForLanguages(['en', 'hi']).usable).slice(0, 2), [
+    'whisper-small',
+    'whisper-turbo',
+  ]);
+  // A model that is on the phone stays in reach even when no language uses it.
+  assert.ok(ids(modelsForLanguages(['hi'], ['gigaam-v3-ru']).usable).includes('gigaam-v3-ru'));
+  assert.equal(modelsForLanguages([]).usable.length, 0);
+});
+
+test('the chosen model is TinyASR when nothing else is on the phone', () => {
+  assert.equal(chosenModel('tinyasr', []).id, 'tinyasr');
+  assert.equal(chosenModel('whisper-small', []).id, 'tinyasr');
+  assert.equal(chosenModel('whisper-small', ['whisper-small']).id, 'whisper-small');
+  assert.equal(isFilesFirst(findAsrModel('whisper-turbo')!), true);
+  assert.equal(isFilesFirst(findAsrModel('whisper-small')!), false);
 });

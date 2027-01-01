@@ -48,16 +48,45 @@ export function qualityOptions(code: string, allCodes: string[]): QualityOptions
   };
 }
 
+/**
+ * All downloadable models for the Speech models screen, best first. `other` holds those that none of
+ * the user's languages can use, except the ones in `keepIds`, which are already on the phone.
+ */
+export function modelsForLanguages(
+  codes: string[],
+  keepIds: string[] = []
+): { usable: AsrModelOption[]; other: AsrModelOption[] } {
+  const options = codes.map((code) => qualityOptions(code, codes));
+  const ranked = new Set(
+    [
+      ...options.map((o) => o.more),
+      ...options.map((o) => o.most),
+      ...options.flatMap((o) => o.others),
+    ].filter((model) => model !== undefined)
+  );
+  for (const model of EXTRA_MODELS) if (keepIds.includes(model.id)) ranked.add(model);
+  return { usable: [...ranked], other: EXTRA_MODELS.filter((model) => !ranked.has(model)) };
+}
+
+/** Whether a model is meant for audio files first, because it is too slow for most dictation. */
+export function isFilesFirst(model: AsrModelOption): boolean {
+  return MOST_ACCURATE.includes(model.id);
+}
+
+/** The model chosen for everything, or TinyASR when that one is no longer on the phone. */
+export function chosenModel(activeEngine: string, installedIds: string[]): AsrModelOption {
+  const model = findAsrModel(activeEngine);
+  return model && installedIds.includes(model.id) ? model : TINYASR_MODEL;
+}
+
 /** The model used when this language is chosen by name. */
 export function engineForLanguage(
   code: string,
   activeEngine: string,
   installedIds: string[]
 ): AsrModelOption {
-  const model = findAsrModel(activeEngine);
-  return model && installedIds.includes(model.id) && modelSupportsLanguage(model, code)
-    ? model
-    : TINYASR_MODEL;
+  const model = chosenModel(activeEngine, installedIds);
+  return modelSupportsLanguage(model, code) ? model : TINYASR_MODEL;
 }
 
 /** "Fast" for TinyASR, otherwise the model's name without the part in brackets. */
@@ -65,10 +94,4 @@ export function engineLabel(engineId: string): string {
   const model = findAsrModel(engineId);
   if (!model || model.backend === 'tinyasr') return 'Fast';
   return model.name.replace(/ \(.*\)$/, '');
-}
-
-export function qualityLabel(model: AsrModelOption, options: QualityOptions): string {
-  if (model === options.more) return 'More accurate';
-  if (model === options.most) return 'Most accurate';
-  return engineLabel(model.id);
 }

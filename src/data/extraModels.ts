@@ -64,7 +64,7 @@ export const EXTRA_MODELS: AsrModelOption[] = [
     builtInAutoDetect: false,
     recommendedMinRamGb: 3,
     totalBytes: 13_281_600 + 30_412_256 + 549_350,
-    summary: 'Compact edge model tuned specifically for fast, low-memory English speech.',
+    summary: 'Small and quick. English only.',
     bestFor: 'both',
     hfRepo: 'csukuangfj2/sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27',
     files: [
@@ -86,7 +86,7 @@ export const EXTRA_MODELS: AsrModelOption[] = [
     builtInAutoDetect: false,
     recommendedMinRamGb: 4,
     totalBytes: 31_326_816 + 109_424_400 + 549_350,
-    summary: 'Higher-accuracy English edge model with strong punctuation and crisp phrasing.',
+    summary: 'More accurate English, with good punctuation.',
     bestFor: 'both',
     hfRepo: 'csukuangfj2/sherpa-onnx-moonshine-base-en-quantized-2026-02-27',
     files: [
@@ -108,7 +108,7 @@ export const EXTRA_MODELS: AsrModelOption[] = [
     builtInAutoDetect: false,
     recommendedMinRamGb: 4,
     totalBytes: 20_964_320 + 43_612_200 + 532_090,
-    summary: 'Dedicated compact Spanish model with very low word error rate (~4.9% WER).',
+    summary: 'Small and accurate. Spanish only.',
     bestFor: 'both',
     hfRepo: 'csukuangfj2/sherpa-onnx-moonshine-base-es-quantized-2026-02-27',
     files: [
@@ -130,7 +130,7 @@ export const EXTRA_MODELS: AsrModelOption[] = [
     builtInAutoDetect: false,
     recommendedMinRamGb: 4,
     totalBytes: 31_326_824 + 109_424_552 + 549_350,
-    summary: 'Dedicated Arabic speech model built for fast on-device CPU decoding.',
+    summary: 'Made for Arabic only.',
     bestFor: 'both',
     hfRepo: 'csukuangfj2/sherpa-onnx-moonshine-base-ar-quantized-2026-02-27',
     files: [
@@ -152,7 +152,7 @@ export const EXTRA_MODELS: AsrModelOption[] = [
     builtInAutoDetect: true,
     recommendedMinRamGb: 4,
     totalBytes: 237_115_547 + 315_894,
-    summary: 'Top-tier East Asian + English model with built-in auto-detect and mid-sentence code-switching.',
+    summary: 'For Chinese, Cantonese, Japanese, Korean and English, even mixed in one sentence.',
     bestFor: 'both',
     hfRepo: 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09',
     files: [
@@ -173,7 +173,7 @@ export const EXTRA_MODELS: AsrModelOption[] = [
     builtInAutoDetect: false,
     recommendedMinRamGb: 4,
     totalBytes: 132_678_643 + 74_437_848 + 53_555,
-    summary: 'Compact high-accuracy NVIDIA model for Western European languages with punctuation.',
+    summary: 'For English, Spanish, German and French, with punctuation.',
     bestFor: 'both',
     hfRepo: 'csukuangfj/sherpa-onnx-nemo-canary-180m-flash-en-es-de-fr-int8',
     files: [
@@ -195,7 +195,7 @@ export const EXTRA_MODELS: AsrModelOption[] = [
     builtInAutoDetect: false,
     recommendedMinRamGb: 4,
     totalBytes: 224_570_820 + 4_600_132 + 2_712_896 + 13_354,
-    summary: 'State-of-the-art Russian speech recognition with native punctuation and capitalization.',
+    summary: 'Accurate Russian, with punctuation and capital letters.',
     bestFor: 'both',
     hfRepo: 'csukuangfj/sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16',
     files: [
@@ -221,7 +221,7 @@ export const EXTRA_MODELS: AsrModelOption[] = [
     builtInAutoDetect: true,
     recommendedMinRamGb: 8,
     totalBytes: 653_312_901 + 11_845_274 + 6_355_277 + 93_939,
-    summary: 'Flagship accuracy across 25 European languages with native auto-detect. Best on 8 GB+ phones and audio files.',
+    summary: 'Very accurate in 25 European languages. Best kept for audio files.',
     bestFor: 'files',
     hfRepo: 'csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8',
     files: [
@@ -244,7 +244,7 @@ export const EXTRA_MODELS: AsrModelOption[] = [
     builtInAutoDetect: true,
     recommendedMinRamGb: 4,
     totalBytes: 29_120_534 + 130_672_026 + 816_730,
-    summary: 'Lightweight universal fallback covering ~99 languages with built-in language detection.',
+    summary: 'The smallest Whisper. Knows many languages, but makes more mistakes than the larger ones.',
     bestFor: 'both',
     hfRepo: 'csukuangfj/sherpa-onnx-whisper-base',
     files: [
@@ -266,7 +266,7 @@ export const EXTRA_MODELS: AsrModelOption[] = [
     builtInAutoDetect: true,
     recommendedMinRamGb: 6,
     totalBytes: 112_442_483 + 262_226_114 + 816_730,
-    summary: 'Strong multilingual accuracy for accents and long audio recordings.',
+    summary: 'Good with accents. Text appears after each pause.',
     bestFor: 'files',
     hfRepo: 'csukuangfj/sherpa-onnx-whisper-small',
     files: [
@@ -288,7 +288,7 @@ export const EXTRA_MODELS: AsrModelOption[] = [
     builtInAutoDetect: true,
     recommendedMinRamGb: 8,
     totalBytes: 674_716_297 + 361_080_764 + 816_730,
-    summary: 'Near Whisper Large-v3 accuracy across 99 languages. Ideal for transcribing audio files on flagship phones.',
+    summary: 'The most accurate Whisper here. Slower, so best kept for audio files.',
     bestFor: 'files',
     hfRepo: 'csukuangfj/sherpa-onnx-whisper-turbo',
     files: [

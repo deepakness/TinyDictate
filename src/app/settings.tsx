@@ -4,6 +4,7 @@ import { ScrollView } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Chevron, Row, Section, Segmented, SwitchRow } from '@/components/ui';
+import { chosenModel, engineLabel } from '@/data/quality';
 import { useAppState } from '@/state/AppState';
 import { makeStyles, useTheme } from '@/theme';
 
@@ -18,10 +19,20 @@ export default function SettingsScreen() {
   const { colors } = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
-  const { settings, setup, updateSettings } = useAppState();
+  const { settings, setup, installedSherpaIds, updateSettings } = useAppState();
+  const model = chosenModel(settings.activeEngine, installedSherpaIds);
 
   return (
     <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}>
+      <Section>
+        <Row
+          title="Speech models"
+          detail={`${engineLabel(model.id)} is in use. See all models and download others`}
+          trailing={<Chevron />}
+          onPress={() => router.push('/models')}
+        />
+      </Section>
+
       <Section title="Voice keyboard">
         {setup && !setup.imeEnabled ? (
           <Row
@@ -80,7 +91,7 @@ export default function SettingsScreen() {
         />
         <Row
           title="Advanced"
-          detail="Accuracy, memory, other keyboards"
+          detail="Speed, memory, other keyboards"
           trailing={<Chevron />}
           onPress={() => router.push('/advanced')}
         />
