@@ -11,10 +11,14 @@ class LiveLanguageTrackerTest {
   private val es = LanguageChoice("es-pt.tzf", "es", "Spanish")
 
   private var heard = AutoDetectPolicy.LidPrediction("en", 0.95f)
+  private var ofCurrent = 0.01f
   private var checks = 0
   private val tracker = LiveLanguageTracker(
     candidates = listOf(en, hi, es),
-    detect = { checks++; heard },
+    detect = { _, languages ->
+      checks++
+      if (languages.size == 1) AutoDetectPolicy.LidPrediction(languages[0].code, ofCurrent) else heard
+    },
     speechSamples = { pcm -> pcm.count { it != 0f } }
   )
 
@@ -90,6 +94,64 @@ class LiveLanguageTrackerTest {
     heard = AutoDetectPolicy.LidPrediction("en", 0.3f)
     assertNull(speakUnwritten(18, hi))
     assertEquals(en, speakUnwritten(8, hi)?.choice)
+  }
+
+  @Test
+  fun aSentenceThatAnyModelDoesNotWriteIsRedoneInItsOwnLanguage() {
+    speak(20, en)
+    pause(10, en)
+    heard = AutoDetectPolicy.LidPrediction("es", 0.7f)
+    val switch = speakUnwritten(20, en)
+    assertEquals(es, switch?.choice)
+    assertEquals(true, (switch!!.startSample / 1600).toInt() in 20..32)
+  }
+
+  @Test
+  fun aLowScoreIsEnoughWhenTheCurrentLanguageIsFarLessLikely() {
+    speak(20, en)
+    heard = AutoDetectPolicy.LidPrediction("es", 0.18f)
+    ofCurrent = 0.1f
+    assertNull(speakUnwritten(30, en))
+    ofCurrent = 0.01f
+    assertEquals(es, speakUnwritten(6, en)?.choice)
+  }
+
+  @Test
+  fun aFarLikelierLanguageWinsAfterSeveralChecksEvenWhenNonsenseIsWritten() {
+    speak(20, en)
+    speak(1, en, level = 0.02f)
+    speak(8, en) // detection needs about a second of the new language to notice
+    heard = AutoDetectPolicy.LidPrediction("es", 0.3f)
+    val before = checks
+    val switch = speak(30, en)
+    assertEquals(es, switch?.choice)
+    assertEquals(true, checks - before >= LiveLanguageTracker.FAR_LIKELIER_VOTES)
+    assertEquals(true, (switch!!.startSample / 1600).toInt() in 19..20)
+  }
+
+  @Test
+  fun aLowScoreNeverReplacesWordsWithoutRepeatedEvidence() {
+    heard = AutoDetectPolicy.LidPrediction("es", 0.5f)
+    ofCurrent = 0.2f // likelier, but not by far
+    assertNull(speak(60, en))
+  }
+
+  @Test
+  fun hindiNeedsAHighScoreBecauseMixedSpeechSoundsLikeIt() {
+    heard = AutoDetectPolicy.LidPrediction("hi", 0.6f)
+    ofCurrent = 0.001f
+    assertNull(speak(60, en))
+  }
+
+  @Test
+  fun theEndOfASentenceThatIsStillBeingWrittenStaysInItsLanguage() {
+    speak(20, en)
+    speakUnwritten(6, en) // the model is a little behind
+    repeat(4) { tracker.push(FloatArray(1600), en, words) }
+    heard = AutoDetectPolicy.LidPrediction("es", 0.9f)
+    val switch = speakUnwritten(20, en)
+    assertEquals(es, switch?.choice)
+    assertEquals(true, (switch!!.startSample / 1600).toInt() in 26..30)
   }
 
   @Test

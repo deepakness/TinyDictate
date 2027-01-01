@@ -2,13 +2,13 @@
   "expo": {
     "name": "TinyDictate",
     "slug": "tinydictate",
-    "version": "1.4.2",
+    "version": "1.4.3",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "android": {
       "package": "com.tinydictate.app",
-      "versionCode": 10,
+      "versionCode": 11,
       "adaptiveIcon": {
         "backgroundColor": "#0D1326",
         "foregroundImage": "./assets/android-icon-foreground.png",

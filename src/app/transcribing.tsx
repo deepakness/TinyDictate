@@ -9,7 +9,7 @@ import { SegmentRow } from '@/components/TranscriptParts';
 import { Button, ProgressBar } from '@/components/ui';
 import { languageLabel } from '@/data/languages';
 import { engineLabel } from '@/data/quality';
-import { fileTitle, formatEta } from '@/data/subtitles';
+import { fileTitle, formatEta, formatSpeed } from '@/data/subtitles';
 import { useFileJobs } from '@/state/FileJobs';
 import { makeStyles, useTheme } from '@/theme';
 
@@ -49,6 +49,7 @@ export default function TranscribingScreen() {
 
   const running = job.state === 'running';
   const { language } = job.choices;
+  const speed = running ? formatSpeed(job.wordsPerSecond) : '';
 
   return (
     <View style={styles.screen}>
@@ -61,6 +62,7 @@ export default function TranscribingScreen() {
               <Text style={styles.left}>{formatEta(job.etaSeconds)}</Text>
             </View>
             <ProgressBar value={job.progress} />
+            {speed ? <Text style={styles.speed}>{speed}</Text> : null}
           </>
         ) : (
           <Text style={job.state === 'error' ? styles.error : styles.message}>
@@ -167,6 +169,7 @@ const useStyles = makeStyles((c) => ({
   progressRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 },
   percent: { color: c.text, fontSize: 32, lineHeight: 38, fontWeight: '600', fontVariant: ['tabular-nums'] },
   left: { flexShrink: 1, color: c.textMuted, fontSize: 15 },
+  speed: { color: c.textMuted, fontSize: 14, fontVariant: ['tabular-nums'] },
   choices: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   how: { flexShrink: 1, color: c.textMuted, fontSize: 14 },
   change: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 8, borderRadius: 12, overflow: 'hidden' },

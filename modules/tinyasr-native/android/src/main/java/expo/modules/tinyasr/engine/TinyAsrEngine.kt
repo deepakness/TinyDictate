@@ -876,10 +876,12 @@ class TinyAsrEngine private constructor(context: Context) {
       settings.autoSwitchLanguageMidDictation &&
       lidPtr != 0L
     ) {
-      val csv = candidates.map { it.code }.distinct().joinToString(",")
       LiveLanguageTracker(
         candidates = candidates,
-        detect = { AutoDetectPolicy.parseRawResult(TinyAsrNative.nativeLidDetect(lidPtr, it, it.size, csv)) },
+        detect = { pcm, languages ->
+          val csv = languages.map { it.code }.distinct().joinToString(",")
+          AutoDetectPolicy.parseRawResult(TinyAsrNative.nativeLidDetect(lidPtr, pcm, pcm.size, csv))
+        },
         speechSamples = { TinyAsrNative.nativeLidSpeechSamples(lidPtr, it, it.size) }
       )
     } else {
