@@ -104,7 +104,7 @@ function Choices({
           />
         ))}
         {engines.length === 1 ? (
-          <Text style={styles.note}>More accurate options are under Languages.</Text>
+          <Text style={styles.note}>Download more accurate ones in Settings, under Speech models.</Text>
         ) : null}
       </ScrollView>
       <View style={styles.footer}>

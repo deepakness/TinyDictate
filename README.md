@@ -42,7 +42,7 @@ recognition engine.
 - **Transcribes audio files.** Share a voice note or pick a recording, and get text or subtitles. It
   keeps going when you leave the app, and transcripts stay on your phone until you delete them.
 - **Fast or more accurate.** Every language comes with a small, fast model. Larger ones, such as Whisper,
-  Parakeet and Moonshine, are optional.
+  Parakeet and Moonshine, are optional. Find them in **Settings → Speech models**.
 - **Works with other keyboards.** HeliBoard, FlorisBoard and other keyboards that support Android's
   speech service can use TinyDictate behind their own mic button.
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.2
+
+- Speech models have their own screen. Open it from Settings or the Languages tab to see every model,
+  how big it is and which of your languages it works with, and to download or switch
+- Each language shows the speech model it uses, with Change next to it
+- Shorter, plainer descriptions of the speech models
+
 ## 1.4.1
 
 - Audio files are transcribed up to about twice as fast on phones with enough fast cores

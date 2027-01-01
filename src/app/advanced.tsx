@@ -23,8 +23,8 @@ export default function AdvancedScreen() {
     <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}>
       <Section title="Speed and memory">
         <SwitchRow
-          title="Higher accuracy"
-          detail="Turn off if your phone feels slow"
+          title="Take more care with each word"
+          detail="For the Fast model. Turn off if your phone feels slow"
           value={settings.beamWidth > 1}
           onChange={(accurate) => updateSettings({ beamWidth: accurate ? 4 : 1 })}
         />
