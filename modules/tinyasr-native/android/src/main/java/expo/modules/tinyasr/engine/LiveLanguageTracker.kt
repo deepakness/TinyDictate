@@ -12,6 +12,10 @@ import kotlin.math.sqrt
  * It never waits for the recognizer to end a sentence: a model listening to the wrong language
  * often does not notice the end, and some packs (Hindi) have no end-of-sentence detection at all.
  *
+ * The Hindi model usually writes English too (see [isCovered]), but now and then it writes nothing for
+ * a whole English sentence. Speech that brings no new words is therefore redone in English. From there
+ * it returns to Hindi easily, since little is lost if that is wrong.
+ *
  * Not thread-safe. Free of Android and native code, so the rules are covered by unit tests.
  */
 internal class LiveLanguageTracker(
@@ -29,6 +33,9 @@ internal class LiveLanguageTracker(
 
   private class Chunk(val index: Int, val startSample: Long, val pcm: FloatArray, val level: Float)
 
+  /** The text had [words] words from chunk [index] on, when [spoken] chunks had been spoken. */
+  private class Growth(val words: Int, val index: Int, val spoken: Int)
+
   private val recent = ArrayDeque<Chunk>()
   private var nextIndex = 0
   private var nextSample = 0L
@@ -41,11 +48,20 @@ internal class LiveLanguageTracker(
   private var spokenChunks = 0
   private var checkedAt = 0
   private var quietChunks = 0
+
+  /** When the words on the screen appeared. Words that were taken back are not in here. */
+  private val growths = arrayListOf(Growth(0, 0, 0))
+
+  /** Switched only because Hindi did not write the English that was spoken. */
+  private var borrowed = false
   private var rival: LanguageChoice? = null
   private var rivalVotes = 0
 
-  /** Adds audio that was just given to the recognizer. Returns a switch when the language changed. */
-  fun push(pcm: FloatArray, current: LanguageChoice): Switch? {
+  /**
+   * Adds audio that was just given to the recognizer. Returns a switch when the language changed.
+   * [wordCount]: how many words the recognizer has written so far.
+   */
+  fun push(pcm: FloatArray, current: LanguageChoice, wordCount: Int): Switch? {
     val chunk = Chunk(nextIndex++, nextSample, pcm, rms(pcm))
     nextSample += pcm.size
     recent.addLast(chunk)
@@ -63,6 +79,10 @@ internal class LiveLanguageTracker(
     } else {
       quietChunks++
     }
+
+    // The recognizer often changes its mind about the last words, which is no sign of new ones.
+    while (growths.last().words > wordCount) growths.removeAt(growths.lastIndex)
+    if (wordCount > growths.last().words) growths.add(Growth(wordCount, chunk.index, spokenChunks))
 
     // A short answer may be over before two checks fit, so look once more at the pause after it.
     val utteranceOver = quietChunks == UTTERANCE_END_CHUNKS
@@ -86,6 +106,20 @@ internal class LiveLanguageTracker(
 
     val prediction = detect(window)
     val heard = AutoDetectPolicy.matchCandidate(prediction?.code, candidates)
+    if (prediction != null && heard != null && !isSame(current, heard) && isCovered(current, heard) &&
+      isUnwritten(prediction.probability)
+    ) {
+      // Start over from where the words stopped, which is where the other language began.
+      val grown = growths.last().index
+      val earliest = maxOf(from, nextIndex - KEEP_CHUNKS, grown - GROWTH_MARGIN_CHUNKS)
+      val start = quietestChunk(earliest, grown + GROWTH_MARGIN_CHUNKS)
+      return switchFrom(start, heard, prediction.probability).also { borrowed = true }
+    }
+    if (prediction != null && heard != null && borrowed && utteranceOver && !isSame(current, heard) &&
+      isCovered(heard, current) && prediction.probability >= CONFIDENCE_RETURN
+    ) {
+      return switchFrom(maxOf(from, nextIndex - KEEP_CHUNKS), heard, prediction.probability)
+    }
     if (prediction == null || heard == null || prediction.probability < CONFIDENCE ||
       isCovered(current, heard)
     ) {
@@ -99,18 +133,30 @@ internal class LiveLanguageTracker(
     rival = heard
     if (rivalVotes < 2) return null
 
-    val start = quietestChunk(maxOf(from, nextIndex - MAX_REWIND_CHUNKS))
+    return switchFrom(quietestChunk(maxOf(from, nextIndex - MAX_REWIND_CHUNKS)), heard, prediction.probability)
+  }
+
+  private fun switchFrom(start: Int, choice: LanguageChoice, probability: Float): Switch {
     val replay = recent.filter { it.index >= start }
     languageStart = start
     rival = null
     rivalVotes = 0
-    return Switch(heard, prediction.probability, replay.first().startSample, replay.map { it.pcm })
+    borrowed = false
+    growths.clear()
+    growths.add(Growth(0, nextIndex - 1, spokenChunks))
+    return Switch(choice, probability, replay.first().startSample, replay.map { it.pcm })
+  }
+
+  private fun isUnwritten(probability: Float): Boolean {
+    val unwritten = spokenChunks - growths.last().spoken
+    return (unwritten >= UNWRITTEN_CHUNKS && probability >= CONFIDENCE_UNWRITTEN) ||
+      (unwritten >= LONG_UNWRITTEN_CHUNKS && probability >= CONFIDENCE_LONG_UNWRITTEN)
   }
 
   /** Words rarely change language in the middle, so cut where the voice is quietest. */
-  private fun quietestChunk(earliest: Int): Int {
+  private fun quietestChunk(earliest: Int, latest: Int = nextIndex): Int {
     val first = maxOf(earliest, recent.first().index)
-    val last = maxOf(first, nextIndex - MIN_REWIND_CHUNKS - 1)
+    val last = maxOf(first, minOf(latest, nextIndex - MIN_REWIND_CHUNKS - 1))
     val base = recent.first().index
     return (first..last).minBy { recent[it - base].level + recent[minOf(it + 1, nextIndex - 1) - base].level }
   }
@@ -130,14 +176,25 @@ internal class LiveLanguageTracker(
     const val CONFIDENCE = 0.80f
     const val CONFIDENCE_WHOLE_UTTERANCE = 0.85f
 
+    /** Without any words on the screen there is little to lose, so weaker evidence is enough. */
+    const val UNWRITTEN_CHUNKS = 12
+    const val CONFIDENCE_UNWRITTEN = 0.60f
+    const val LONG_UNWRITTEN_CHUNKS = 20
+    const val CONFIDENCE_LONG_UNWRITTEN = 0.20f
+    const val GROWTH_MARGIN_CHUNKS = 6
+    const val CONFIDENCE_RETURN = 0.60f
+
     /**
      * True when [current] already writes what is spoken in [heard]. The Hindi model writes English
      * words and whole English sentences correctly, and people mix the two constantly, so leaving
      * it for English would only add mistakes at every change.
      */
     fun isCovered(current: LanguageChoice, heard: LanguageChoice): Boolean =
-      (current.code.equals(heard.code, ignoreCase = true) && current.packFile == heard.packFile) ||
+      isSame(current, heard) ||
         (current.code.equals("hi", ignoreCase = true) && heard.code.equals("en", ignoreCase = true))
+
+    private fun isSame(a: LanguageChoice, b: LanguageChoice): Boolean =
+      a.code.equals(b.code, ignoreCase = true) && a.packFile == b.packFile
 
     private fun join(chunks: List<Chunk>): FloatArray {
       val out = FloatArray(chunks.sumOf { it.pcm.size })

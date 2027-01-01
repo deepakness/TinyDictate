@@ -26,6 +26,8 @@ object TinyAsrNative {
 
   @JvmStatic external fun nativeVersion(): Int
   @JvmStatic external fun nativePinToBigCores(): Int
+  @JvmStatic external fun nativeFastCoreCount(): Int
+  @JvmStatic external fun nativePinToFastCores(): Int
   @JvmStatic external fun nativeLoadFile(asrPath: String, vadPath: String): Long
   @JvmStatic external fun nativeSetParaFile(modelPtr: Long, paraPath: String?): Boolean
   @JvmStatic external fun nativeSetThreads(modelPtr: Long, threads: Int)

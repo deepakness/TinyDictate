@@ -7,6 +7,7 @@ import android.media.MediaFormat
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
+import java.io.FileNotFoundException
 import java.io.IOException
 
 data class AudioFileMetadata(
@@ -28,6 +29,8 @@ object AudioFileDecoder {
   private const val TARGET_SAMPLE_RATE = 16_000
   private const val CHUNK_SAMPLES = 16_000 // 1.0 second chunks
   private const val TIMEOUT_US = 15_000L
+  private const val UNREADABLE = "This file could not be read. It may be damaged, or not be a recording."
+  private const val NOT_FOUND = "This file could not be opened. It may have been moved or deleted."
 
   fun inspect(context: Context, uri: Uri): AudioFileMetadata {
     var displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "audio"
@@ -93,23 +96,21 @@ object AudioFileDecoder {
     val extractor = MediaExtractor()
     var codec: MediaCodec? = null
     try {
-      setDataSource(context, extractor, uri)
+      openForDecoding(context, extractor, uri)
       val trackIdx = findAudioTrack(extractor)
       if (trackIdx < 0) {
-        throw IOException("No audio track found in this file.")
+        throw IOException("There is no sound in this file.")
       }
       extractor.selectTrack(trackIdx)
       val format = extractor.getTrackFormat(trackIdx)
       val mime = format.getString(MediaFormat.KEY_MIME)
-        ?: throw IOException("Unsupported audio format.")
+        ?: throw IOException(UNREADABLE)
 
       var sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
       var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
       var resampler = AudioResampler(sampleRate, channels, TARGET_SAMPLE_RATE)
 
-      codec = MediaCodec.createDecoderByType(mime)
-      codec.configure(format, null, null, 0)
-      codec.start()
+      codec = openCodec(mime, format)
 
       val bufferInfo = MediaCodec.BufferInfo()
       var inputDone = false
@@ -198,6 +199,8 @@ object AudioFileDecoder {
       }
 
       return totalOutSamples.toDouble() / TARGET_SAMPLE_RATE
+    } catch (e: MediaCodec.CodecException) {
+      throw IOException(UNREADABLE, e)
     } finally {
       try {
         codec?.stop()
@@ -211,6 +214,32 @@ object AudioFileDecoder {
         extractor.release()
       } catch (_: Throwable) {
       }
+    }
+  }
+
+  /** Android's own messages ("Failed to instantiate extractor.") mean nothing to most people. */
+  private fun openForDecoding(context: Context, extractor: MediaExtractor, uri: Uri) {
+    try {
+      setDataSource(context, extractor, uri)
+    } catch (e: SecurityException) {
+      throw IOException(NOT_FOUND, e)
+    } catch (e: FileNotFoundException) {
+      throw IOException(NOT_FOUND, e)
+    } catch (e: Exception) {
+      throw IOException(UNREADABLE, e)
+    }
+  }
+
+  private fun openCodec(mime: String, format: MediaFormat): MediaCodec {
+    var codec: MediaCodec? = null
+    try {
+      codec = MediaCodec.createDecoderByType(mime)
+      codec.configure(format, null, null, 0)
+      codec.start()
+      return codec
+    } catch (e: Exception) {
+      codec?.release()
+      throw IOException("This phone cannot play this kind of audio, so it cannot be transcribed.", e)
     }
   }
 

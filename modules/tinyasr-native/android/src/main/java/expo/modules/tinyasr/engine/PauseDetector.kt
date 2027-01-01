@@ -15,12 +15,27 @@ class PauseDetector(private val stopAfterMs: Long, private val sampleRate: Int =
   private var silentMs = 0L
   private var wordlessMs = 0L
 
+  /** Time since something stood out from the noise of the room. */
+  private var quietMs = 0L
+
+  /**
+   * No words for so long that nobody seems to be dictating, whatever the microphone picks up. Waits
+   * a little when there was a sound just now: it may be someone starting to speak.
+   */
+  val nothingSaid: Boolean
+    get() = (wordlessMs >= stopAfterMs * WORDLESS_FACTOR && quietMs >= STARTING_TO_SPEAK_MS) ||
+      wordlessMs >= stopAfterMs * WORDLESS_FACTOR + LONGEST_WAIT_MS
+
   /** Returns true once it has been silent for long enough. [heardWords]: the text just changed. */
   fun push(chunk: FloatArray, heardWords: Boolean): Boolean {
     val ms = chunk.size * 1000L / sampleRate
     val level = levelOf(chunk)
     // Phones often send pure zeros while the microphone starts, which say nothing about the room.
-    if (!started && level < NOTHING) return false
+    if (!started && level < NOTHING) {
+      wordlessMs += ms
+      quietMs += ms
+      return nothingSaid
+    }
     started = true
     // Follows a drop at once and a rise slowly, so speech itself is never taken for noise.
     // Zero could never rise again, so it has a floor.
@@ -30,8 +45,9 @@ class PauseDetector(private val stopAfterMs: Long, private val sampleRate: Int =
 
     silentMs = if (heardWords || level > threshold) 0L else silentMs + ms
     wordlessMs = if (heardWords) 0L else wordlessMs + ms
+    quietMs = if (level > maxOf(noise * ABOVE_NOISE, MIN_LEVEL)) 0L else quietMs + ms
     // Music or traffic can be loud without being speech; do not keep listening to it forever.
-    return silentMs >= stopAfterMs || wordlessMs >= stopAfterMs * WORDLESS_FACTOR
+    return silentMs >= stopAfterMs || nothingSaid
   }
 
   private fun levelOf(chunk: FloatArray): Float {
@@ -52,6 +68,10 @@ class PauseDetector(private val stopAfterMs: Long, private val sampleRate: Int =
     private const val PART_OF_VOICE = 0.35f
     private const val NOISE_RISE = 1.02f
     private const val VOICE_FALL = 0.995f
-    private const val WORDLESS_FACTOR = 3
+    const val WORDLESS_FACTOR = 3
+
+    /** Words appear within about two seconds of speech. */
+    private const val STARTING_TO_SPEAK_MS = 3_000L
+    private const val LONGEST_WAIT_MS = 6_000L
   }
 }

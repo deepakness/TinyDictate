@@ -129,6 +129,8 @@ class TranscriptAssembler {
     )
   }
 
+  fun wordCount(): Int = frozenCommittedWords.size + committedWords.size + openWords.size + tailWords.size
+
   fun hasAnyWords(): Boolean =
     hasCommittedWords() || openWords.isNotEmpty() || tailWords.isNotEmpty()
 
