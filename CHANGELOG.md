@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.3
+
+- Auto-detect follows a change of language much more reliably in every language, not only Hindi and
+  English. Far fewer sentences are lost or written as nonsense when you switch
+- While an audio file is being transcribed, you can see how many words per second it writes
+
 ## 1.4.2
 
 - Speech models have their own screen. Open it from Settings or the Languages tab to see every model,

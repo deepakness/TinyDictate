@@ -16,6 +16,13 @@ export function formatEta(seconds: number): string {
   return `About ${hoursAndMinutes(Math.ceil(seconds / 60))} left`;
 }
 
+/** How fast a file is being written down. Empty until there are words to count. */
+export function formatSpeed(wordsPerSecond: number): string {
+  if (!Number.isFinite(wordsPerSecond) || wordsPerSecond <= 0) return '';
+  const words = Math.max(1, Math.round(wordsPerSecond));
+  return `${words} ${words === 1 ? 'word' : 'words'} per second`;
+}
+
 /** How long a recording is, in words: "48 min". */
 export function formatLength(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return '0 sec';

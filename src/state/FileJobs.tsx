@@ -40,6 +40,7 @@ export interface FileJob {
   progress: number;
   totalSeconds: number;
   etaSeconds: number;
+  wordsPerSecond: number;
   engineUsed: string;
   error: string;
   choices: FileChoices;
@@ -114,6 +115,7 @@ export function FileJobsProvider({ children }: { children: ReactNode }) {
           progress: event.progress,
           totalSeconds: event.totalSeconds,
           etaSeconds: event.etaSeconds,
+          wordsPerSecond: event.wordsPerSecond,
           engineUsed: event.engineUsed,
           error: event.error,
         });
@@ -153,6 +155,7 @@ export function FileJobsProvider({ children }: { children: ReactNode }) {
           progress: 0,
           totalSeconds: 0,
           etaSeconds: -1,
+          wordsPerSecond: 0,
           engineUsed: '',
           error: '',
           choices,
@@ -287,6 +290,7 @@ function jobFromSnapshot(snapshot: FileTranscriptionSnapshot): FileJob {
     progress: snapshot.progress,
     totalSeconds: snapshot.totalSeconds,
     etaSeconds: snapshot.etaSeconds,
+    wordsPerSecond: snapshot.wordsPerSecond,
     engineUsed: snapshot.engineUsed,
     error: snapshot.error,
     choices: DEFAULT_CHOICES,

@@ -26,6 +26,7 @@ import {
   formatDuration,
   formatEta,
   formatLength,
+  formatSpeed,
   formatSegmentsAsSrt,
   formatSegmentsWithTimestamps,
   formatSrtTimestamp,
@@ -84,6 +85,10 @@ test('subtitle and telemetry formatters handle edge cases cleanly', () => {
   assert.equal(formatEta(60), 'About 1 min left');
   assert.equal(formatEta(125), 'About 3 min left');
   assert.equal(formatEta(3700), 'About 1 h 2 min left');
+  assert.equal(formatSpeed(0), '');
+  assert.equal(formatSpeed(Infinity), '');
+  assert.equal(formatSpeed(0.3), '1 word per second');
+  assert.equal(formatSpeed(47.6), '48 words per second');
   assert.equal(formatLength(0.2), '1 sec');
   assert.equal(formatLength(59.7), '1 min');
   assert.equal(formatLength(2880), '48 min');
