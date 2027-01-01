@@ -16,10 +16,13 @@
 
 <br />
 
-<img src="docs/screenshots/keyboard-light.png" width="24%" alt="The TinyDictate voice keyboard while dictating" />
-<img src="docs/screenshots/keyboard-dark.png" width="24%" alt="The voice keyboard in dark mode" />
-<img src="docs/screenshots/dictate.png" width="24%" alt="Dictating a note inside the app" />
-<img src="docs/screenshots/languages.png" width="24%" alt="Choosing languages during setup" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/keyboard-dark.png" />
+  <img src="docs/screenshots/keyboard-light.png" width="24%" alt="The one-row TinyDictate voice keyboard while dictating" />
+</picture>
+<img src="docs/screenshots/dictate.png" width="24%" alt="A dictated note that goes from English to Hindi and back" />
+<img src="docs/screenshots/transcript.png" width="24%" alt="The transcript of a recording, with timestamps" />
+<img src="docs/screenshots/languages.png" width="24%" alt="Adding languages" />
 
 </div>
 
@@ -30,11 +33,16 @@ recognition engine.
 
 - **Private.** Audio is never uploaded or saved. No account, ads or analytics. See the
   [privacy policy](PRIVACY.md).
-- **Offline.** The internet is only used to download languages, about 35 MB each.
-- **Works in every app.** Text appears as you speak, with punctuation.
+- **Offline.** The internet is only used to download languages, about 35 MB each, and any extra speech
+  models you choose.
+- **Works in every app.** Text appears as you speak, with punctuation. The keyboard is one row tall, so
+  you still see the app.
 - **Knows which language you're speaking.** Pick the ones you use and it follows you from one to
   another while you talk.
-- **Transcribes audio files.** Share a voice note or pick a recording, and get text or subtitles.
+- **Transcribes audio files.** Share a voice note or pick a recording, and get text or subtitles. It
+  keeps going when you leave the app, and transcripts stay on your phone until you delete them.
+- **Fast or more accurate.** Every language comes with a small, fast model. Larger ones, such as Whisper,
+  Parakeet and Moonshine, are optional.
 - **Works with other keyboards.** HeliBoard, FlorisBoard and other keyboards that support Android's
   speech service can use TinyDictate behind their own mic button.
 
@@ -56,8 +64,8 @@ several years.
    Gboard you can also hold the space bar.
 3. Speak. It stops by itself after about 5 seconds of silence, or when you tap the button.
 
-The key at the bottom left takes you back to your usual keyboard. To return automatically after each
-dictation, turn on **Switch back when done** in Settings.
+When you are done, the key at the bottom left takes you back to your usual keyboard. To return
+automatically after each dictation, turn on **Switch back when done** in Settings.
 
 <details>
 <summary><b>Why can't I use the mic button in Gboard or Samsung Keyboard?</b></summary>
