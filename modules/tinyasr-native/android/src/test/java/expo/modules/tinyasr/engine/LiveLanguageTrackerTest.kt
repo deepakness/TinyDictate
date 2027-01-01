@@ -18,8 +18,10 @@ class LiveLanguageTrackerTest {
     speechSamples = { pcm -> pcm.count { it != 0f } }
   )
 
+  private var words = 0
+
   private fun speak(chunks: Int, current: LanguageChoice, level: Float = 0.1f): LiveLanguageTracker.Switch? {
-    repeat(chunks) { tracker.push(FloatArray(1600) { level }, current)?.let { return it } }
+    repeat(chunks) { tracker.push(FloatArray(1600) { level }, current, ++words)?.let { return it } }
     return null
   }
 
@@ -59,6 +61,61 @@ class LiveLanguageTrackerTest {
     assertNull(speak(60, hi))
     heard = AutoDetectPolicy.LidPrediction("es", 0.95f)
     assertEquals(es, speak(30, hi)?.choice)
+  }
+
+  private fun speakUnwritten(chunks: Int, current: LanguageChoice): LiveLanguageTracker.Switch? {
+    repeat(chunks) { tracker.push(FloatArray(1600) { 0.1f }, current, words)?.let { return it } }
+    return null
+  }
+
+  @Test
+  fun englishThatTheHindiModelDoesNotWriteIsRedoneFromItsStart() {
+    speak(20, hi)
+    pause(10, hi)
+    heard = AutoDetectPolicy.LidPrediction("en", 0.7f)
+    val switch = speakUnwritten(20, hi)
+    assertEquals(en, switch?.choice)
+    assertEquals(true, (switch!!.startSample / 1600).toInt() in 27..32)
+  }
+
+  @Test
+  fun hindiStaysWhenTheLanguageIsNotEnglish() {
+    heard = AutoDetectPolicy.LidPrediction("hi", 0.9f)
+    assertNull(speakUnwritten(60, hi))
+  }
+
+  @Test
+  fun anUnsureResultCountsOnlyAfterLongSpeechWithoutWords() {
+    speak(20, hi)
+    heard = AutoDetectPolicy.LidPrediction("en", 0.3f)
+    assertNull(speakUnwritten(18, hi))
+    assertEquals(en, speakUnwritten(8, hi)?.choice)
+  }
+
+  @Test
+  fun wordsThatAreTakenBackDoNotCountAsWritten() {
+    speak(20, hi)
+    heard = AutoDetectPolicy.LidPrediction("en", 0.7f)
+    assertNull(speakUnwritten(8, hi))
+    words += 5 // it shows the English for a moment
+    assertNull(speakUnwritten(2, hi))
+    words -= 5
+    val switch = speakUnwritten(6, hi)
+    assertEquals(en, switch?.choice)
+    assertEquals(true, (switch!!.startSample / 1600).toInt() in 13..26) // and the Hindi before it stays
+  }
+
+  @Test
+  fun afterBorrowedEnglishOneLikelyHindiSentenceIsEnoughToReturn() {
+    speak(20, hi)
+    pause(10, hi)
+    heard = AutoDetectPolicy.LidPrediction("en", 0.7f)
+    assertEquals(en, speakUnwritten(20, hi)?.choice)
+    speak(10, en)
+    pause(10, en)
+    heard = AutoDetectPolicy.LidPrediction("hi", 0.65f)
+    assertNull(speak(15, en))
+    assertEquals(hi, pause(6, en)?.choice)
   }
 
   @Test

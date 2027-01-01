@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.1
+
+- Audio files are transcribed up to about twice as fast on phones with enough fast cores
+- Recordings that mix languages are written much more accurately, with far fewer missing sentences
+- Auto-detect no longer leaves out English sentences that follow Hindi
+- The microphone turns off after about 15 seconds when nobody says anything
+- A damaged or unsupported audio file now explains what is wrong in plain words
+- The memory size shown next to speech models matches the size the phone was sold with
+
 ## 1.4.0
 
 - The microphone stays on when you stop to think. It now turns off after about 5 seconds of silence

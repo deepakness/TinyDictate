@@ -30,7 +30,8 @@ static void throw_runtime_exception(JNIEnv *env, const char *message) {
     }
 }
 
-static int pin_to_big_cores(void) {
+/* Cores with at least min_percent of the fastest core's capacity. 0: unknown, and nothing is pinned. */
+static int cores_at_least(int min_percent, int pin) {
     int cap[CPU_SETSIZE];
     int n = 0;
     int max_cap = 0;
@@ -53,12 +54,12 @@ static int pin_to_big_cores(void) {
     cpu_set_t set;
     CPU_ZERO(&set);
     for (int i = 0; i < n; i++) {
-        if (max_cap > 0 && cap[i] * 10 >= max_cap * 9) {
+        if (max_cap > 0 && cap[i] * 100 >= max_cap * min_percent) {
             CPU_SET(i, &set);
             big++;
         }
     }
-    if (big > 0) {
+    if (big > 0 && pin) {
         if (sched_setaffinity(0, sizeof(set), &set) != 0) {
             return 0;
         }
@@ -77,9 +78,24 @@ JNIEXPORT jint JNICALL
 Java_expo_modules_tinyasr_engine_TinyAsrNative_nativePinToBigCores(JNIEnv *env, jclass clazz) {
     (void)env;
     (void)clazz;
-    int big = pin_to_big_cores();
+    int big = cores_at_least(90, 1);
     LOGI("Pinned engine thread to %d big cores", big);
     return (jint)big;
+}
+
+/* Files are transcribed in separate pieces, so unlike the steps of one pass they can also use the middle cores. */
+JNIEXPORT jint JNICALL
+Java_expo_modules_tinyasr_engine_TinyAsrNative_nativeFastCoreCount(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    return (jint)cores_at_least(50, 0);
+}
+
+JNIEXPORT jint JNICALL
+Java_expo_modules_tinyasr_engine_TinyAsrNative_nativePinToFastCores(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    return (jint)cores_at_least(50, 1);
 }
 
 JNIEXPORT jlong JNICALL

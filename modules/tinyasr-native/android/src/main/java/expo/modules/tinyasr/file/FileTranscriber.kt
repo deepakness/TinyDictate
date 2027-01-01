@@ -13,10 +13,10 @@ import expo.modules.tinyasr.engine.SherpaModelSpec
 import expo.modules.tinyasr.engine.SherpaOnnxBackend
 import expo.modules.tinyasr.engine.TinyAsrEngine
 import expo.modules.tinyasr.engine.TinyAsrNative
-import expo.modules.tinyasr.engine.TranscriptAssembler
-import org.json.JSONArray
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 data class FileTranscriptSegment(
   val start: Double,
@@ -79,8 +79,8 @@ interface FileTranscriptionListener {
 }
 
 /**
- * Unlimited-length offline audio file transcriber supporting both TinyASR (`tinyasr_file_*` with
- * bounded ~2-3 MiB sliding window) and Sherpa-ONNX (Silero VAD segmented decoding).
+ * Unlimited-length offline audio file transcriber supporting both TinyASR (several pieces of the
+ * recording at the same time) and Sherpa-ONNX (Silero VAD segmented decoding).
  */
 class FileTranscriber private constructor(context: Context) {
   private val appContext = context.applicationContext
@@ -417,7 +417,7 @@ class FileTranscriber private constructor(context: Context) {
     val lidPtr = if (useLid) engine.ensureLidForFileLocked() else 0L
     val candidateCsv = candidates.map { it.code }.distinct().joinToString(",")
 
-    var activeChoice: LanguageChoice? = if (!useLid) {
+    val activeChoice: LanguageChoice? = if (!useLid) {
       if (isAuto) {
         AutoDetectPolicy.fallbackCandidate(candidates, settings.lastDetectedLanguage, settings.activePackFile)
       } else {
@@ -434,236 +434,208 @@ class FileTranscriber private constructor(context: Context) {
       null
     }
 
-    var filePtr = 0L
-    var activeLangCode = ""
-    var wordCount = 0
+    val totalSec = meta.durationSeconds
+    val fastCores = engine.fastCoreCount()
+    // Short recordings are quicker as one piece that uses several cores itself.
+    val workerCount = if (totalSec in 0.0..MIN_PARALLEL_SECONDS) 1 else fastCores.coerceIn(1, MAX_WORKERS)
+    val parallel = workerCount > 1
+
     val startedAtMs = SystemClock.elapsedRealtime()
+    val samplesDone = AtomicLong()
+    val stopped = AtomicBoolean(false)
     var lastEmitAtMs = 0L
-    var timeOffsetSec = 0.0
+    var wordCount = 0
+    var languageCode = ""
+    var writtenUntilSec = 0.0
+    var gap = false
 
-    fun openFileSession(choice: LanguageChoice) {
-      if (filePtr != 0L) {
-        TinyAsrNative.nativeFileFree(filePtr)
-        filePtr = 0L
-      }
-      val modelPtr = engine.ensureTinyPackForFileLocked(choice.packFile, settings.enableParagraphs)
-      val resolved = engine.resolveLanguageForLoadedTinyPackLocked(choice.packFile, choice.code)
-      val ptr = TinyAsrNative.nativeFileNew(modelPtr, resolved, settings.beamWidth)
-      if (ptr == 0L) {
-        throw IllegalStateException("Failed to initialize file transcription for '$resolved'.")
-      }
-      if (settings.customWords.isNotBlank()) {
-        TinyAsrNative.nativeFileSetContext(ptr, settings.customWords.trim(), null, null, 1.5f)
-      }
-      filePtr = ptr
-      activeChoice = choice
-      activeLangCode = resolved
-    }
-
-    fun drainPieces() {
-      if (filePtr == 0L) return
-      while (true) {
-        val pieceJson = TinyAsrNative.nativeFileNext(filePtr) ?: break
-        val words = TranscriptAssembler.parseWordArray(JSONArray(pieceJson))
-        if (words.isEmpty()) continue
-        val pieceText = TranscriptAssembler.formatWords(words).trim()
-        if (pieceText.isEmpty()) continue
-
-        val start = words.first().start + timeOffsetSec
-        val end = words.last().end + timeOffsetSec
-        allSegments.add(FileTranscriptSegment(start, end, pieceText, activeLangCode))
-        wordCount += countWords(pieceText)
-      }
-    }
-
-    fun emitProgress(decodedSec: Double, forceState: String = "running") {
+    fun emitProgress(forceState: String = "running", doneSec: Double = samplesDone.get() / 16_000.0) {
       val now = SystemClock.elapsedRealtime()
       if (forceState == "running" && now - lastEmitAtMs < EMIT_INTERVAL_MS) return
       lastEmitAtMs = now
 
-      val elapsedSec = ((now - startedAtMs).coerceAtLeast(1L)) / 1000.0
-      val speedX = if (decodedSec > 0.0) decodedSec / elapsedSec else 0.0
-      val wps = wordCount.toDouble() / elapsedSec
-      val totalSec = meta.durationSeconds
+      val elapsedSec = (now - startedAtMs).coerceAtLeast(1L) / 1000.0
+      val speedX = samplesDone.get() / 16_000.0 / elapsedSec
       val progress = when {
         forceState == "done" -> 1.0
-        totalSec > 0.0 -> (decodedSec / totalSec).coerceIn(0.0, 0.99)
-        filePtr != 0L -> TinyAsrNative.nativeFileProgress(filePtr).toDouble().coerceIn(0.0, 0.99)
+        totalSec > 0.0 -> (doneSec / totalSec).coerceIn(0.0, 0.99)
         else -> 0.0
       }
-      val eta = if (forceState == "done") {
-        0.0
-      } else if (totalSec > 0.0 && speedX > 0.05) {
-        ((totalSec - decodedSec).coerceAtLeast(0.0)) / speedX
-      } else {
-        -1.0
+      val eta = when {
+        forceState == "done" -> 0.0
+        totalSec > 0.0 && speedX > 0.05 -> (totalSec - doneSec).coerceAtLeast(0.0) / speedX
+        else -> -1.0
       }
-
       if (forceState == "running") {
         val pct = (progress * 100).toInt().coerceIn(0, 99)
-        val detail = progressText(pct, eta)
         AudioTranscriptionService.startOrUpdate(
           appContext,
           "Transcribing ${meta.displayName}",
-          detail,
+          progressText(pct, eta),
           pct
         )
       }
-
       publishUpdate(
         forceState,
         progress,
-        decodedSec,
-        if (totalSec > 0.0) totalSec else decodedSec,
+        doneSec,
+        if (totalSec > 0.0) totalSec else doneSec,
         eta,
         speedX,
-        wps,
+        wordCount / elapsedSec,
         wordCount,
-        activeLangCode,
+        languageCode,
         DictationSettings.ENGINE_TINYASR,
         null
       )
     }
 
+    val recognizer = PieceRecognizer(
+      beamWidth = settings.beamWidth,
+      customWords = settings.customWords,
+      isStopped = { stopped.get() || cancelled.get() },
+      onAudioDone = { samplesDone.addAndGet(it.toLong()) }
+    )
+    val workers = OrderedWorkers<RecognizedPiece>(
+      workers = workerCount,
+      onThreadStart = { if (parallel) TinyAsrNative.nativePinToFastCores() },
+      onResult = { result ->
+        // After cancelling, later pieces may be further along than this one. Keep the text without gaps.
+        if (!gap) {
+          allSegments.addAll(result.segments)
+          wordCount += result.segments.sumOf { countWords(it.text) }
+          languageCode = result.segments.lastOrNull()?.language ?: languageCode
+          if (result.complete) {
+            writtenUntilSec = result.piece.endSample / 16_000.0
+          } else {
+            gap = true
+            result.segments.lastOrNull()?.let { writtenUntilSec = it.end }
+          }
+        }
+      },
+      onWait = { emitProgress() }
+    )
+
     try {
-      if (activeChoice != null) {
-        openFileSession(activeChoice!!)
+      val models = HashMap<String, Long>()
+
+      fun load(choice: LanguageChoice) {
+        if (models.containsKey(choice.packFile)) return
+        if (engine.fileTinyPackNeedsRoomLocked(choice.packFile)) {
+          // Makes room by freeing a model that running work may still use.
+          workers.finish()
+          models.clear()
+        }
+        val ptr = engine.ensureTinyPackForFileLocked(choice.packFile, settings.enableParagraphs)
+        // Pieces side by side are faster than several cores on one piece, and give the same text.
+        if (parallel) TinyAsrNative.nativeSetThreads(ptr, 1)
+        models[choice.packFile] = ptr
       }
 
-      val initialLidBuffer = ArrayList<FloatArray>()
-      var initialLidSamples = 0
-      val holdbackBuffer = ArrayList<FloatArray>()
-      var holdbackSamples = 0
-      var holdbackStartSec = 0.0
-
-      fun flushHoldbackWindow(currentDecodedSec: Double, checkLanguage: Boolean) {
-        if (holdbackBuffer.isEmpty()) return
-        val active = activeChoice
-        if (checkLanguage && useLid && settings.autoSwitchLanguageMidDictation && active != null) {
-          val flat = concatChunks(holdbackBuffer)
-          val speech = TinyAsrNative.nativeLidSpeechSamples(lidPtr, flat, flat.size)
-          if (speech >= AutoDetectPolicy.FILE_MIN_SPEECH_SAMPLES) {
-            val raw = TinyAsrNative.nativeLidDetect(lidPtr, flat, flat.size, candidateCsv)
-            val pred = AutoDetectPolicy.parseRawResult(raw)
-            val nextChoice = AutoDetectPolicy.decideFileSegment(
-              pred,
-              previous = active,
-              candidates = candidates,
-              speechSamples = speech,
-              activePackFile = settings.activePackFile
-            )
-            if (nextChoice.code != active.code || nextChoice.packFile != active.packFile) {
-              Log.i(TAG, "Mid-file language switch: ${active.code} -> ${nextChoice.code} at ${holdbackStartSec}s")
-              if (filePtr != 0L) {
-                TinyAsrNative.nativeFileFinish(filePtr)
-                drainPieces()
-              }
-              timeOffsetSec = holdbackStartSec
-              openFileSession(nextChoice)
-            }
-          }
-        }
-        if (filePtr != 0L) {
-          for (c in holdbackBuffer) {
-            TinyAsrNative.nativeFilePush(filePtr, c, c.size)
-            drainPieces()
-          }
-        }
-        holdbackBuffer.clear()
-        holdbackSamples = 0
-        holdbackStartSec = currentDecodedSec
+      fun loaded(choice: LanguageChoice) = models[choice.packFile]?.let {
+        LoadedLanguage(it, engine.resolveLanguageForLoadedTinyPackLocked(choice.packFile, choice.code))
       }
 
-      val totalDecoded = AudioFileDecoder.decodeStreaming(
-        context = appContext,
-        uri = uri,
-        isCancelled = { cancelled.get() }
-      ) { chunk, decodedSec ->
-        if (filePtr == 0L && useLid) {
-          initialLidBuffer.add(chunk)
-          initialLidSamples += chunk.size
-          if (initialLidSamples >= FILE_INITIAL_LID_SAMPLES) {
-            val flat = concatChunks(initialLidBuffer)
-            val speech = TinyAsrNative.nativeLidSpeechSamples(lidPtr, flat, flat.size)
-            if (speech >= AutoDetectPolicy.FILE_MIN_SPEECH_SAMPLES || initialLidSamples >= FILE_MAX_INITIAL_LID_SAMPLES) {
-              val raw = TinyAsrNative.nativeLidDetect(lidPtr, flat, flat.size, candidateCsv)
-              val pred = AutoDetectPolicy.parseRawResult(raw)
-              val picked = AutoDetectPolicy.decideFileSegment(
-                pred,
-                previous = null,
-                candidates = candidates,
-                speechSamples = if (speech >= 0) speech else flat.size,
-                activePackFile = settings.activePackFile
-              )
-              openFileSession(picked)
-              for (c in initialLidBuffer) {
-                TinyAsrNative.nativeFilePush(filePtr, c, c.size)
-                drainPieces()
-              }
-              initialLidBuffer.clear()
-              initialLidSamples = 0
-              holdbackStartSec = decodedSec
-            }
-          }
-          emitProgress(decodedSec)
-          return@decodeStreaming
+      fun submit(piece: AudioPiece) {
+        load(piece.choice)
+        val language = checkNotNull(loaded(piece.choice))
+        val others = HashMap<String, LoadedLanguage>()
+        for (heard in piece.spans.mapNotNull { it.heard }.distinct()) {
+          if (heard != piece.choice) loaded(heard)?.let { others[heard.code] = it }
         }
+        workers.add { recognizer.recognize(piece, language, others) }
+      }
 
-        if (useLid && settings.autoSwitchLanguageMidDictation && activeChoice != null) {
-          // Hold back each window until LID checks it so a language change is pushed to the
-          // new language's session instead of polluting the transcript with old-language text.
-          if (holdbackBuffer.isEmpty()) {
-            holdbackStartSec = (decodedSec - (chunk.size.toDouble() / 16_000.0)).coerceAtLeast(0.0)
-          }
-          holdbackBuffer.add(chunk)
-          holdbackSamples += chunk.size
-          if (holdbackSamples >= FILE_RESCAN_INTERVAL_SAMPLES) {
-            flushHoldbackWindow(decodedSec, checkLanguage = true)
-          }
+      val builder = PieceBuilder(
+        targetSeconds = PieceBuilder.targetSeconds(totalSec, workerCount),
+        shortPieces = workerCount
+      )
+      // Spans from before the first language is known.
+      val undecided = ArrayList<AudioSpan>()
+      var current = activeChoice
+      val fixed = current != null
+
+      fun handle(span: AudioSpan) {
+        val known = current
+        if (known != null && (fixed || !settings.autoSwitchLanguageMidDictation)) {
+          builder.add(SpokenSpan(span, known)).forEach(::submit)
+          return
+        }
+        val measured = TinyAsrNative.nativeLidSpeechSamples(lidPtr, span.pcm, span.pcm.size)
+        val speech = if (measured >= 0) measured else span.pcm.size
+        val prediction = if (speech >= AutoDetectPolicy.FILE_MIN_CHECK_SAMPLES) {
+          AutoDetectPolicy.parseRawResult(
+            TinyAsrNative.nativeLidDetect(lidPtr, span.pcm, span.pcm.size, candidateCsv)
+          )
         } else {
-          TinyAsrNative.nativeFilePush(filePtr, chunk, chunk.size)
-          drainPieces()
+          null
         }
-
-        emitProgress(decodedSec)
-      }
-
-      if (cancelled.get()) {
-        emitProgress(totalDecoded, forceState = "cancelled")
-        return
-      }
-
-      if (filePtr == 0L && initialLidBuffer.isNotEmpty()) {
-        val flat = concatChunks(initialLidBuffer)
-        val raw = if (lidPtr != 0L) TinyAsrNative.nativeLidDetect(lidPtr, flat, flat.size, candidateCsv) else null
-        val pred = AutoDetectPolicy.parseRawResult(raw)
-        val picked = AutoDetectPolicy.decideFileSegment(
-          pred,
-          previous = null,
+        val heard = AutoDetectPolicy.matchCandidate(prediction?.code, candidates)
+        if (known == null) {
+          undecided.add(span)
+          val sure = heard != null && prediction != null &&
+            prediction.probability >= AutoDetectPolicy.FILE_FIRST_CONFIDENCE_THRESHOLD
+          if (!sure && undecided.sumOf { it.pcm.size } < FILE_MAX_UNDECIDED_SAMPLES) return
+        }
+        val choice = AutoDetectPolicy.decideFileSegment(
+          prediction,
+          previous = known,
           candidates = candidates,
-          speechSamples = flat.size,
+          speechSamples = speech,
           activePackFile = settings.activePackFile
         )
-        openFileSession(picked)
-        for (c in initialLidBuffer) {
-          TinyAsrNative.nativeFilePush(filePtr, c, c.size)
-          drainPieces()
+        current = choice
+        if (known == null) {
+          undecided.forEach { builder.add(SpokenSpan(it, choice)).forEach(::submit) }
+          undecided.clear()
+        } else {
+          builder.add(SpokenSpan(span, choice, heard, speech)).forEach(::submit)
         }
-        initialLidBuffer.clear()
       }
 
-      flushHoldbackWindow(totalDecoded, checkLanguage = true)
-
-      if (filePtr != 0L) {
-        TinyAsrNative.nativeFileFinish(filePtr)
-        drainPieces()
+      val splitter = SpeechSplitter()
+      var totalDecoded = 0.0
+      var unreadable: IOException? = null
+      try {
+        totalDecoded = AudioFileDecoder.decodeStreaming(
+          context = appContext,
+          uri = uri,
+          isCancelled = { cancelled.get() }
+        ) { chunk, _ ->
+          splitter.push(chunk).forEach(::handle)
+          workers.deliverFinished()
+          emitProgress()
+        }
+      } catch (e: IOException) {
+        // Damaged partway: still write down everything before that.
+        unreadable = e
       }
-      emitProgress(totalDecoded, forceState = "done")
+
+      if (!cancelled.get()) {
+        splitter.finish()?.let(::handle)
+        if (undecided.isNotEmpty()) {
+          val choice = AutoDetectPolicy.fallbackCandidate(
+            candidates, settings.lastDetectedLanguage, settings.activePackFile
+          )
+          undecided.forEach { builder.add(SpokenSpan(it, choice)).forEach(::submit) }
+        }
+        builder.take()?.let(::submit)
+      }
+      workers.finish()
+
+      if (cancelled.get()) {
+        emitProgress("cancelled", writtenUntilSec)
+      } else if (unreadable != null) {
+        lastEmitAtMs = 0L
+        emitProgress(doneSec = writtenUntilSec)
+        throw unreadable
+      } else {
+        emitProgress("done", totalDecoded)
+      }
     } finally {
-      if (filePtr != 0L) {
-        TinyAsrNative.nativeFileFree(filePtr)
-        filePtr = 0L
-      }
+      stopped.set(true)
+      workers.close()
+      if (parallel) engine.restoreTinyPackThreadsLocked()
     }
   }
 
@@ -808,26 +780,17 @@ class FileTranscriber private constructor(context: Context) {
     }
   }
 
-  private fun concatChunks(chunks: List<FloatArray>): FloatArray {
-    val total = chunks.sumOf { it.size }
-    val out = FloatArray(total)
-    var pos = 0
-    for (c in chunks) {
-      System.arraycopy(c, 0, out, pos, c.size)
-      pos += c.size
-    }
-    return out
-  }
-
   private fun countWords(text: String): Int =
     text.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
 
   companion object {
     private const val TAG = "FileTranscriber"
     private const val EMIT_INTERVAL_MS = 250L
-    private const val FILE_INITIAL_LID_SAMPLES = 16_000 * 5
-    private const val FILE_MAX_INITIAL_LID_SAMPLES = 16_000 * 12
-    private const val FILE_RESCAN_INTERVAL_SAMPLES = 16_000 * 8
+    private const val FILE_MAX_UNDECIDED_SAMPLES = 16_000 * 12
+    private const val MIN_PARALLEL_SECONDS = 45.0
+
+    /** More cores only make the phone hotter, which slows all of them down. */
+    private const val MAX_WORKERS = 4
 
     @Volatile
     private var instance: FileTranscriber? = null

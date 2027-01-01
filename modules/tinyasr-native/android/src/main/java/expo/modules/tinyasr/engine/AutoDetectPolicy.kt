@@ -16,8 +16,10 @@ object AutoDetectPolicy {
   const val INITIAL_RETRY_STEP_SAMPLES = 12_800
   const val INITIAL_CONFIDENCE_THRESHOLD = 0.70f
 
-  /** Uploaded file segment detection (can use longer windows, slightly lower threshold). */
-  const val FILE_MIN_SPEECH_SAMPLES = 19_200
+  /** Audio files are checked one sentence at a time. */
+  const val FILE_MIN_SPEECH_SAMPLES = 9_600
+  const val FILE_MIN_CHECK_SAMPLES = 8_000
+  const val FILE_FIRST_CONFIDENCE_THRESHOLD = 0.50f
   const val FILE_SWITCH_CONFIDENCE_THRESHOLD = 0.68f
 
   data class LidPrediction(val code: String, val probability: Float)
@@ -122,7 +124,7 @@ object AutoDetectPolicy {
     if (prediction == null) return fallback
     val matched = matchCandidate(prediction.code, candidates) ?: return fallback
     if (previous == null) {
-      return if (prediction.probability >= 0.50f) matched else fallback
+      return if (prediction.probability >= FILE_FIRST_CONFIDENCE_THRESHOLD) matched else fallback
     }
     if (matched.code.equals(previous.code, ignoreCase = true)) return matched
     return if (speechSamples >= FILE_MIN_SPEECH_SAMPLES &&

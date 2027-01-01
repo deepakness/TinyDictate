@@ -59,4 +59,16 @@ class PauseDetectorTest {
   fun `continuous speech never stops it`() {
     assertNull(stopsAt(speech(120.0, 0.05f, 0.004f)) { it % 10 == 0 })
   }
+
+  @Test
+  fun `it gives up when nobody says anything, even with the microphone blocked`() {
+    for (room in listOf(0f, 0.002f, 0.03f)) {
+      val detector = PauseDetector(5_000L)
+      val index = noise(30.0, room).indexOfFirst {
+        detector.push(it, heardWords = false)
+        detector.nothingSaid
+      }
+      assertEquals(14.9, index / 10.0, 0.01)
+    }
+  }
 }

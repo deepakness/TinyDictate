@@ -2,6 +2,7 @@ package expo.modules.tinyasr.engine
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -146,6 +147,26 @@ class TinyAsrEngine private constructor(context: Context) {
     }
   }
 
+  /** The microphone was on, but nobody said anything. */
+  private val nothingSaidRunnable = Runnable {
+    if (listening.get() && !speechSeenInSession && autoStopEnabled) {
+      Log.i(TAG, "Nothing was said; stopping")
+      listening.set(false)
+      stopAudioCapture()
+      audioQueue.clear()
+      autoDetectState = null
+      if (sessionPtr != 0L || sherpaLiveState != null) {
+        closeActiveLiveSessionLocked(notifyFinish = true, reason = "no_speech")
+      } else {
+        val listener = activeListener
+        activeListener = null
+        listener?.onFinalized("", "no_speech")
+        listener?.onStatusChanged("idle", null)
+      }
+      scheduleIdleUnloadLocked(DictationSettings.load(appContext).idleUnloadSeconds)
+    }
+  }
+
   private val drainAudioRunnable = Runnable {
     drainAudioQueueLocked()
   }
@@ -155,7 +176,7 @@ class TinyAsrEngine private constructor(context: Context) {
       val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
       val mi = ActivityManager.MemoryInfo()
       am.getMemoryInfo(mi)
-      ((mi.totalMem + (512L * 1024L * 1024L)) / (1024L * 1024L * 1024L)).toInt().coerceAtLeast(1)
+      DeviceMemory.gigabytes(if (Build.VERSION.SDK_INT >= 34) mi.advertisedMem else mi.totalMem)
     } catch (_: Throwable) {
       4
     }
@@ -226,7 +247,7 @@ class TinyAsrEngine private constructor(context: Context) {
         val sherpaSpec = SherpaCatalogNative.find(settings.activeEngine)
         if (sherpaSpec != null && modelManager.hasSherpaModel(sherpaSpec.id)) {
           ensurePinnedLocked()
-          val threads = if (bigCoreCount > 0) bigCoreCount.coerceAtMost(4) else 2
+          val threads = tinyThreads()
           sherpaBackend.ensureLoaded(sherpaSpec, settings.activeLanguage, threads)
           scheduleIdleUnloadLocked(settings.idleUnloadSeconds)
           onComplete?.invoke(Result.success(sherpaSpec.languages))
@@ -277,6 +298,7 @@ class TinyAsrEngine private constructor(context: Context) {
       }
       engineHandler.removeCallbacks(idleUnloadRunnable)
       engineHandler.removeCallbacks(autoStopRunnable)
+      engineHandler.removeCallbacks(nothingSaidRunnable)
       autoDetectState = null
       languageTracker = null
       if (sessionPtr != 0L || sherpaLiveState != null) {
@@ -374,7 +396,7 @@ class TinyAsrEngine private constructor(context: Context) {
     listener.onStatusChanged("loading", "Loading ${spec.name}…")
     unloadTinyPacksOnlyLocked()
     ensurePinnedLocked()
-    val threads = if (bigCoreCount > 0) bigCoreCount.coerceAtMost(4) else 2
+    val threads = tinyThreads()
     sherpaBackend.ensureLoaded(spec, requestedLang, threads)
     val vad = sherpaBackend.ensureVad(maxSpeechDurationSec = 15.0f, minSilenceDurationSec = 0.55f)
     vad.reset()
@@ -568,8 +590,30 @@ class TinyAsrEngine private constructor(context: Context) {
   // Package-internal helpers for FileTranscriber running on engineThread
   internal fun ensureTinyPackForFileLocked(packFile: String, enableParagraphs: Boolean): Long {
     sherpaBackend.unloadRecognizerOnly()
-    return ensureTinyPackLoadedLocked(packFile, enableParagraphs).ptr
+    return ensureTinyPackLoadedLocked(packFile, enableParagraphs, maxCachedTinyPacksForFiles()).ptr
   }
+
+  /** Whether loading [packFile] frees another loaded pack first. */
+  internal fun fileTinyPackNeedsRoomLocked(packFile: String): Boolean =
+    !tinyPackCache.containsKey(packFile) && tinyPackCache.size >= maxCachedTinyPacksForFiles()
+
+  /** Recordings with two languages change between them at almost every sentence. */
+  private fun maxCachedTinyPacksForFiles(): Int = if (getDeviceRamGb() >= 4) 2 else 1
+
+  /** How many cores are fast enough to share the work on a recording. */
+  internal fun fastCoreCount(): Int = try {
+    TinyAsrNative.ensureLoaded()
+    TinyAsrNative.nativeFastCoreCount()
+  } catch (_: Throwable) {
+    1
+  }
+
+  /** Undoes the single-threaded use of the packs while a file was transcribed in pieces. */
+  internal fun restoreTinyPackThreadsLocked() {
+    for (pack in tinyPackCache.values) TinyAsrNative.nativeSetThreads(pack.ptr, tinyThreads())
+  }
+
+  private fun tinyThreads(): Int = if (bigCoreCount > 0) bigCoreCount.coerceAtMost(4) else 2
 
   internal fun resolveLanguageForLoadedTinyPackLocked(packFile: String, requested: String): String {
     val pack = tinyPackCache[packFile]
@@ -586,7 +630,7 @@ class TinyAsrEngine private constructor(context: Context) {
   internal fun ensureSherpaForFileLocked(spec: SherpaModelSpec, languageHint: String) {
     unloadTinyPacksOnlyLocked()
     ensurePinnedLocked()
-    val threads = if (bigCoreCount > 0) bigCoreCount.coerceAtMost(4) else 2
+    val threads = tinyThreads()
     sherpaBackend.ensureLoaded(spec, languageHint, threads)
   }
 
@@ -619,12 +663,15 @@ class TinyAsrEngine private constructor(context: Context) {
       while (chunk != null && autoDetectState != null) {
         val rms = computeRms(chunk)
         if (!autoState.hasSpoken) {
+          pauseDetector.push(chunk, heardWords = false)
+          if (allowAutoStop && autoStopEnabled && pauseDetector.nothingSaid) engineHandler.post(nothingSaidRunnable)
           autoState.bufferedChunks.add(chunk)
           if (autoState.bufferedChunks.size > SpeechGate.PREROLL_CHUNKS) {
             autoState.bufferedChunks.removeAt(0)
           }
           if (autoState.gate.hasStarted(autoState.bufferedChunks, rms)) {
             autoState.hasSpoken = true
+            pauseDetector = PauseDetector(stopAfterSilenceMs, SAMPLE_RATE)
             autoState.silenceAfterSpeechChunks = 0
             autoState.chunksSinceFirstSpeech = 1
             activeListener?.onStatusChanged("detecting", DictationSettings.LANG_AUTO)
@@ -685,7 +732,7 @@ class TinyAsrEngine private constructor(context: Context) {
         state.silentChunksSinceSpeech = 0
         state.stopRequested = false
         engineHandler.removeCallbacks(autoStopRunnable)
-      } else if (state.sawSpeechInCurrentTurn) {
+      } else {
         state.silentChunksSinceSpeech++
       }
 
@@ -702,6 +749,10 @@ class TinyAsrEngine private constructor(context: Context) {
     ) {
       state.stopRequested = true
       engineHandler.post(autoStopRunnable)
+    } else if (allowAutoStop && autoStopEnabled && !speechSeenInSession &&
+      silentMs >= stopAfterSilenceMs * PauseDetector.WORDLESS_FACTOR
+    ) {
+      engineHandler.post(nothingSaidRunnable)
     }
   }
 
@@ -843,8 +894,11 @@ class TinyAsrEngine private constructor(context: Context) {
     } else if (allowAutoStop && autoStopEnabled && speechSeenInSession) {
       engineHandler.post(autoStopRunnable)
     }
+    if (allowAutoStop && autoStopEnabled && !speechSeenInSession && pauseDetector.nothingSaid) {
+      engineHandler.post(nothingSaidRunnable)
+    }
     val current = activeSessionChoice ?: return
-    val switch = languageTracker?.push(chunk, current) ?: return
+    val switch = languageTracker?.push(chunk, current, assembler.wordCount()) ?: return
     switchLanguageLocked(current, switch)
   }
 
@@ -1013,13 +1067,17 @@ class TinyAsrEngine private constructor(context: Context) {
     val vadPath = if (vadFile.exists() && vadFile.length() > 100_000L) vadFile.absolutePath else null
 
     val ptr = TinyAsrNative.nativeLidLoadFile(lidFile.absolutePath, vadPath)
-    val threads = if (bigCoreCount > 0) bigCoreCount.coerceAtMost(4) else 2
+    val threads = tinyThreads()
     TinyAsrNative.nativeLidSetThreads(ptr, threads)
     lidPtr = ptr
     Log.i(TAG, "Loaded TinyLID (threads=$threads, vad=${vadPath != null})")
   }
 
-  private fun ensureTinyPackLoadedLocked(packFile: String, enableParagraphs: Boolean): CachedTinyPack {
+  private fun ensureTinyPackLoadedLocked(
+    packFile: String,
+    enableParagraphs: Boolean,
+    maxCached: Int = maxCachedTinyPacks()
+  ): CachedTinyPack {
     TinyAsrNative.ensureLoaded()
     ensurePinnedLocked()
     modelManager.ensureBundledAssetsExtracted()
@@ -1032,7 +1090,6 @@ class TinyAsrEngine private constructor(context: Context) {
       return cached
     }
 
-    val maxCached = maxCachedTinyPacks()
     while (tinyPackCache.size >= maxCached) {
       val eldestKey = tinyPackCache.keys.firstOrNull() ?: break
       val removed = tinyPackCache.remove(eldestKey)
@@ -1064,7 +1121,7 @@ class TinyAsrEngine private constructor(context: Context) {
       crashPrefs.edit().remove(KEY_INFLIGHT_LOAD).commit()
     }
 
-    val threads = if (bigCoreCount > 0) bigCoreCount.coerceAtMost(4) else 2
+    val threads = tinyThreads()
     TinyAsrNative.nativeSetThreads(ptr, threads)
 
     val entry = CachedTinyPack(
