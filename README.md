@@ -62,7 +62,7 @@ several years.
 1. Tap a text field in any app.
 2. Tap the globe or keyboard key at the bottom of the screen and pick **TinyDictate Voice**. In
    Gboard you can also hold the space bar.
-3. Speak. It stops by itself after about 5 seconds of silence, or when you tap the button.
+3. Speak. It stops by itself after about 10 seconds of silence, or when you tap the button.
 
 When you are done, the key at the bottom left takes you back to your usual keyboard. To return
 automatically after each dictation, turn on **Switch back when done** in Settings.

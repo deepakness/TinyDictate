@@ -867,7 +867,7 @@ class TinyAsrEngine private constructor(context: Context) {
       state.stopRequested = true
       engineHandler.post(autoStopRunnable)
     } else if (allowAutoStop && autoStopEnabled && !speechSeenInSession &&
-      silentMs >= stopAfterSilenceMs * PauseDetector.WORDLESS_FACTOR
+      silentMs >= PauseDetector.wordlessAfterMs(stopAfterSilenceMs)
     ) {
       engineHandler.post(nothingSaidRunnable)
     }
@@ -1126,9 +1126,6 @@ class TinyAsrEngine private constructor(context: Context) {
 
     val delta = assembler.applyEventsJson(json)
     if (assembler.hasAnyWords()) speechSeenInSession = true
-    if (delta.endOfTurnProbability > 0.0) {
-      pauseDetector.notifyEndOfTurn(delta.endOfTurnProbability)
-    }
     activeListener?.onDelta(delta)
     // Words that only become final are not new speech.
     val heardWords = delta.currentPartialText.isNotEmpty() && delta.currentPartialText != lastPartialText
@@ -1242,7 +1239,7 @@ class TinyAsrEngine private constructor(context: Context) {
         if (notifyFinish) {
           val finishJson = TinyAsrNative.nativeSessionFinish(ptr)
           if (finishJson.isNotEmpty() && finishJson != "[]") {
-            val delta = assembler.applyEventsJson(finishJson)
+            val delta = assembler.applyEventsJson(finishJson, finished = true)
             listener?.onDelta(delta)
           }
         }

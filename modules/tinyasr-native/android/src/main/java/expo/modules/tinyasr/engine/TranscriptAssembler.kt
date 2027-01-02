@@ -202,8 +202,11 @@ class TranscriptAssembler {
     return formatWords(all)
   }
 
-  fun applyEventsJson(json: String): TranscriptDelta {
+  /** [finished]: these are the last events of the session, so words that are missing now never come back. */
+  fun applyEventsJson(json: String, finished: Boolean = false): TranscriptDelta {
     val events = parseEvents(json)
+    val onScreen = openWords + tailWords
+    val committedBefore = committedWords.size
     var newlyCommitted = StringBuilder()
     var replacedAll: String? = null
     var eouDetected = false
@@ -258,6 +261,29 @@ class TranscriptAssembler {
       }
     }
 
+    // At the end of a sentence TinyASR listens to it once more, and sometimes writes little or nothing
+    // the second time. Words that someone has already seen must not disappear.
+    val settled = openWords.isEmpty() && tailWords.isEmpty() &&
+      (finished || events.any { it is AsrEvent.Commit && it.words.isNotEmpty() })
+    if (settled && onScreen.size >= MIN_WORDS_TO_KEEP) {
+      val rewritten = replacedAll != null
+      val written = if (rewritten) {
+        events.sumOf { if (it is AsrEvent.Commit) it.words.size else 0 }
+      } else {
+        committedWords.size - committedBefore
+      }
+      if (rewritten && written == 0) {
+        committedWords.addAll(onScreen)
+        replacedAll = formatWords(allCommittedWords())
+      } else if (!rewritten && written * 2 < onScreen.size) {
+        while (committedWords.size > committedBefore) committedWords.removeAt(committedWords.lastIndex)
+        val space = hasCommittedWords() && lastCommittedWord()?.text?.endsWith("\n") != true &&
+          !onScreen.first().join && !isNewlineToken(onScreen.first().text)
+        newlyCommitted = StringBuilder(if (space) " " else "").append(formatWords(onScreen))
+        committedWords.addAll(onScreen)
+      }
+    }
+
     val partialCombined = openWords + tailWords
     val partialStr = if (partialCombined.isEmpty()) {
       ""
@@ -282,6 +308,9 @@ class TranscriptAssembler {
 
   companion object {
     private const val CUT_TOLERANCE_SECONDS = 0.05
+
+    /** Fewer may be a noise that was taken for speech. */
+    private const val MIN_WORDS_TO_KEEP = 4
     private val COMBINING_MARKS =
       setOf(CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK)
 

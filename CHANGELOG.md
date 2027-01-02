@@ -5,6 +5,8 @@
 - Better English. A new speech model made only for English makes fewer mistakes. If you already use
   English, the app offers it as a download, and the old one keeps working until the new one is ready
 - Auto-detect picks the right language sooner, also when you switch in the middle of a sentence
+- The microphone stays on longer: it now turns off after about 10 seconds of silence
+- The last sentence no longer disappears when you stop
 - Swipe left on the delete key to remove whole words
 - If a dictation came out in the wrong language, change the language and it is written again
 - Names you have already typed in a message are recognized better

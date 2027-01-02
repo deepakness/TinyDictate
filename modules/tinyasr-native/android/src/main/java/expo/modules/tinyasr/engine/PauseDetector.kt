@@ -14,27 +14,17 @@ class PauseDetector(private val stopAfterMs: Long, private val sampleRate: Int =
   private var voice = 0f
   private var silentMs = 0L
   private var wordlessMs = 0L
-  private var lastEouProbability = 0.0
 
   /** Time since something stood out from the noise of the room. */
   private var quietMs = 0L
-
-  /**
-   * Notifies the detector of TinyASR's neural end-of-turn probability at a pause.
-   * When the speaker clearly finished a sentence (p >= 0.85), auto-stop can react sooner instead
-   * of waiting the full thinking pause.
-   */
-  fun notifyEndOfTurn(probability: Double) {
-    lastEouProbability = probability.coerceIn(0.0, 1.0)
-  }
 
   /**
    * No words for so long that nobody seems to be dictating, whatever the microphone picks up. Waits
    * a little when there was a sound just now: it may be someone starting to speak.
    */
   val nothingSaid: Boolean
-    get() = (wordlessMs >= stopAfterMs * WORDLESS_FACTOR && quietMs >= STARTING_TO_SPEAK_MS) ||
-      wordlessMs >= stopAfterMs * WORDLESS_FACTOR + LONGEST_WAIT_MS
+    get() = (wordlessMs >= wordlessAfterMs(stopAfterMs) && quietMs >= STARTING_TO_SPEAK_MS) ||
+      wordlessMs >= wordlessAfterMs(stopAfterMs) + LONGEST_WAIT_MS
 
   /** Returns true once it has been silent for long enough. [heardWords]: the text just changed. */
   fun push(chunk: FloatArray, heardWords: Boolean, precomputedRms: Float = -1f): Boolean {
@@ -53,20 +43,12 @@ class PauseDetector(private val stopAfterMs: Long, private val sampleRate: Int =
     voice = maxOf(level, voice * VOICE_FALL)
     val threshold = (noise * ABOVE_NOISE).coerceAtMost(voice * PART_OF_VOICE).coerceAtLeast(MIN_LEVEL)
 
-    if (heardWords) {
-      lastEouProbability = 0.0
-    }
     silentMs = if (heardWords || level > threshold) 0L else silentMs + ms
     wordlessMs = if (heardWords) 0L else wordlessMs + ms
     quietMs = if (level > maxOf(noise * ABOVE_NOISE, MIN_LEVEL)) 0L else quietMs + ms
 
-    val effectiveStopMs = if (lastEouProbability >= EOU_CONFIDENT_THRESHOLD) {
-      minOf(stopAfterMs, maxOf(EOU_MIN_STOP_MS, stopAfterMs / 2L))
-    } else {
-      stopAfterMs
-    }
     // Music or traffic can be loud without being speech; do not keep listening to it forever.
-    return silentMs >= effectiveStopMs || nothingSaid
+    return silentMs >= stopAfterMs || nothingSaid
   }
 
   private fun levelOf(chunk: FloatArray): Float {
@@ -78,7 +60,10 @@ class PauseDetector(private val stopAfterMs: Long, private val sampleRate: Int =
 
   companion object {
     /** Long enough to think of the next sentence. */
-    const val DEFAULT_STOP_AFTER_MS = 5_000L
+    const val DEFAULT_STOP_AFTER_MS = 10_000L
+
+    /** How long to wait for a first word. */
+    fun wordlessAfterMs(stopAfterMs: Long): Long = minOf(stopAfterMs * 3, maxOf(15_000L, stopAfterMs * 3 / 2))
 
     private const val MIN_LEVEL = 0.003f
     private const val MIN_NOISE = 0.0005f
@@ -87,12 +72,9 @@ class PauseDetector(private val stopAfterMs: Long, private val sampleRate: Int =
     private const val PART_OF_VOICE = 0.35f
     private const val NOISE_RISE = 1.02f
     private const val VOICE_FALL = 0.995f
-    const val WORDLESS_FACTOR = 3
 
     /** Words appear within about two seconds of speech. */
     private const val STARTING_TO_SPEAK_MS = 3_000L
     private const val LONGEST_WAIT_MS = 6_000L
-    private const val EOU_CONFIDENT_THRESHOLD = 0.85
-    private const val EOU_MIN_STOP_MS = 2_500L
   }
 }

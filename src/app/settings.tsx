@@ -51,7 +51,7 @@ export default function SettingsScreen() {
         />
         <SwitchRow
           title="Stop when I pause"
-          detail="After about 5 seconds of silence"
+          detail="After about 10 seconds of silence"
           value={settings.autoStopOnSilence}
           onChange={(autoStopOnSilence) => updateSettings({ autoStopOnSilence })}
         />

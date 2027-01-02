@@ -87,22 +87,10 @@ class PauseDetectorTest {
   }
 
   @Test
-  fun `confident end of turn stops sooner than a mid-thought pause`() {
-    val audio = speech(3.0, 0.08f, 0.003f) + noise(10.0, 0.003f)
-    val detector = PauseDetector(5_000L)
-    val stopIndex = audio.indices.firstOrNull { idx ->
-      if (idx == 30) detector.notifyEndOfTurn(0.92)
-      detector.push(audio[idx], heardWords = idx < 30)
-    }!!
-    // Stops around 3.0 + 2.5 = 5.5 s instead of waiting until 8.0 s.
-    assertEquals(5.5, (stopIndex + 1) / 10.0, 0.4)
-
-    // Mid-thought (low EOU) keeps waiting the full 5.0 s.
-    val midThought = PauseDetector(5_000L)
-    val midStop = audio.indices.firstOrNull { idx ->
-      if (idx == 30) midThought.notifyEndOfTurn(0.25)
-      midThought.push(audio[idx], heardWords = idx < 30)
-    }!!
-    assertEquals(8.0, (midStop + 1) / 10.0, 0.4)
+  fun `dictation waits ten seconds for the next sentence`() {
+    val audio = speech(4.0, 0.08f, 0.003f) + noise(20.0, 0.003f)
+    val detector = PauseDetector(PauseDetector.DEFAULT_STOP_AFTER_MS)
+    val stop = audio.indices.first { detector.push(audio[it], heardWords = it < 40) }
+    assertEquals(13.9, (stop + 1) / 10.0, 0.3)
   }
 }
