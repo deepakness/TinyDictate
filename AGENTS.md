@@ -63,6 +63,13 @@ Both commands print the docs root and the selected SDK’s API reference directo
 - This is a phone in daily use. Do not uninstall the app, clear its data, change system settings or touch other apps without asking first. Restore anything you change, such as the selected keyboard.
 - Test builds must be signed with the release key to install over the released app. If the signatures do not match, ask instead of uninstalling.
 
+## Release bundles
+
+- After building a release AAB (`npm run build:play`), check its version, `versionCode` and signature. Then, without being asked:
+  - show the file in Finder: `open -R dist/TinyDictate-v<version>.aab`
+  - open the page to drop it on, in the maintainer's connected Chrome: Play Console → TinyDictate → **Testing → Internal testing → Create new release**
+- Stop there. The maintainer uploads the file and rolls out the release. Do not upload, publish or push a release tag without being told to.
+
 ## Expo skills
 
 For work on Expo apps or Expo Services, start with the `expo-overview` skill. If unavailable, ask the user whether to run `npx @expo/agent-cli agents:setup` to install Expo skills for their user account. Then read any relevant package skills listed below.
