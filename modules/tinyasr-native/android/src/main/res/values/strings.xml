@@ -37,4 +37,11 @@
     <string name="td_notice_mic_action">Allow in TinyDictate</string>
     <string name="td_notice_model_title">No language downloaded yet</string>
     <string name="td_notice_model_action">Choose a language</string>
+
+    <!-- Floating button -->
+    <string name="td_button_service_label">TinyDictate floating button</string>
+    <string name="td_button_service_summary">Dictate into any text field, next to your usual keyboard</string>
+    <string name="td_button_service_description">Shows a small button when you select a text field. Tap it and speak, and TinyDictate writes what you said into that field.\n\nTinyDictate uses this access to know when a text field is selected, to read the text right before the cursor so that spacing and language are right, and to write your words. It does not read the rest of the screen, and ignores passwords.\n\nSpeech and text stay on this phone.</string>
+    <string name="td_button_hide">Hide until the next text field</string>
+    <string name="td_button_hidden">Hidden until you select a text field again</string>
 </resources>

@@ -10,6 +10,7 @@ const {
 
 const IME_SERVICE_NAME = 'expo.modules.tinyasr.ime.TinyDictateImeService';
 const RECOG_SERVICE_NAME = 'expo.modules.tinyasr.recognition.TinyDictateRecognitionService';
+const FLOATING_BUTTON_SERVICE_NAME = 'expo.modules.tinyasr.bubble.FloatingButtonService';
 const FILE_SERVICE_NAME = 'expo.modules.tinyasr.file.AudioTranscriptionService';
 const SHERPA_AAR_REL_PATH =
   '../../modules/tinyasr-native/android/libs/sherpa-onnx-static-link-onnxruntime-2.0.4.aar';
@@ -43,7 +44,12 @@ function withTinyDictateManifest(config) {
     // Remove any previous copies to keep prebuild idempotent
     mainApp.service = mainApp.service.filter((s) => {
       const name = s.$?.['android:name'];
-      return name !== IME_SERVICE_NAME && name !== RECOG_SERVICE_NAME && name !== FILE_SERVICE_NAME;
+      return ![
+        IME_SERVICE_NAME,
+        RECOG_SERVICE_NAME,
+        FILE_SERVICE_NAME,
+        FLOATING_BUTTON_SERVICE_NAME,
+      ].includes(name);
     });
 
     // 1. Voice Keyboard (InputMethodService)
@@ -101,7 +107,36 @@ function withTinyDictateManifest(config) {
       },
     });
 
-    // 4. Share Sheet intent-filter on MainActivity so users can share WhatsApp/Telegram voice notes
+    // 4. Floating button (AccessibilityService). Google Play only accepts it after a declaration and a
+    // video in Play Console, so the Play build leaves it out until those are approved.
+    if (process.env.EXPO_PUBLIC_STORE !== 'play') {
+      mainApp.service.push({
+        $: {
+          'android:name': FLOATING_BUTTON_SERVICE_NAME,
+          'android:label': '@string/td_button_service_label',
+          'android:permission': 'android.permission.BIND_ACCESSIBILITY_SERVICE',
+          'android:enabled': '@bool/td_floating_button_supported',
+          'android:exported': 'true',
+        },
+        'intent-filter': [
+          {
+            action: [
+              { $: { 'android:name': 'android.accessibilityservice.AccessibilityService' } },
+            ],
+          },
+        ],
+        'meta-data': [
+          {
+            $: {
+              'android:name': 'android.accessibilityservice',
+              'android:resource': '@xml/td_floating_button_service',
+            },
+          },
+        ],
+      });
+    }
+
+    // 5. Share Sheet intent-filter on MainActivity so users can share WhatsApp/Telegram voice notes
     const mainActivity = (mainApp.activity || []).find(
       (a) => a.$?.['android:name'] === '.MainActivity'
     );

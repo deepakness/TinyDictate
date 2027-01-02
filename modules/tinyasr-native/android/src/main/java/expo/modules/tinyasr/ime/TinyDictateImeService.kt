@@ -1,29 +1,23 @@
 package expo.modules.tinyasr.ime
 
-import android.Manifest
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.text.InputType
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import expo.modules.tinyasr.R
 import expo.modules.tinyasr.engine.DictationListener
 import expo.modules.tinyasr.engine.DictationSettings
+import expo.modules.tinyasr.engine.Hinglish
 import expo.modules.tinyasr.engine.LanguageChoice
 import expo.modules.tinyasr.engine.ModelCatalogNative
-import expo.modules.tinyasr.engine.SherpaCatalogNative
 import expo.modules.tinyasr.engine.TinyAsrEngine
 import expo.modules.tinyasr.engine.TranscriptDelta
 
@@ -198,10 +192,16 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
         !auto && language.packFile == settings.activePackFile &&
           language.code.equals(settings.activeLanguage, ignoreCase = true)
         )
-      options += LanguageOption(language.label, selected) {
-        selectLanguage(
-          mapOf("activePackFile" to language.packFile, "activeLanguage" to language.code)
-        )
+      val patch = mapOf("activePackFile" to language.packFile, "activeLanguage" to language.code)
+      if (Hinglish.appliesTo(language.code)) {
+        options += LanguageOption(language.label, selected && !settings.hinglish) {
+          selectLanguage(patch + ("hinglish" to false))
+        }
+        options += LanguageOption(Hinglish.LABEL, selected && settings.hinglish) {
+          selectLanguage(patch + ("hinglish" to true))
+        }
+      } else {
+        options += LanguageOption(language.label, selected) { selectLanguage(patch) }
       }
     }
     view.openLanguages(options, onAdd = { openApp("languages") })
@@ -387,7 +387,8 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
     val newLang = patch["activeLanguage"] as? String
     val sameLanguageAsLast = !newLang.isNullOrBlank() &&
       newLang.equals(previousEffectiveLang, ignoreCase = true) &&
-      (isAuto(previous) || newPack == previous.activePackFile)
+      (isAuto(previous) || newPack == previous.activePackFile) &&
+      (patch["hinglish"] ?: previous.hinglish) == previous.hinglish
     if (!newPack.isNullOrBlank() &&
       !newLang.isNullOrBlank() &&
       !newLang.equals(DictationSettings.LANG_AUTO, ignoreCase = true) &&
@@ -396,7 +397,7 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
       engine.hasRecentUtteranceAudio()
     ) {
       val currentSession = session
-      val label = ModelCatalogNative.labelFor(newLang)
+      val label = labelFor(newLang, DictationSettings.load(this))
       keyboard?.showMessage(getString(R.string.td_status_retranscribing, label))
       engine.retranscribeLastUtterance(newPack, newLang) { result ->
         mainHandler.post {
@@ -423,13 +424,11 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
     val languages = enabledLanguages()
     val auto = isAuto(settings)
     val code = if (auto) detectedLanguage else settings.activeLanguage
-    val name = languages.firstOrNull {
-      it.code.equals(code, ignoreCase = true) && (auto || it.packFile == settings.activePackFile)
-    }?.label ?: code?.let { ModelCatalogNative.labelFor(it) }
+    val name = code?.let { labelFor(it, settings) }
 
     keyboard?.showLanguage(
       when {
-        languages.size == 1 -> languages.first().label
+        languages.size == 1 -> labelFor(languages.first().code, settings)
         !auto && name != null -> name
         name != null -> getString(R.string.td_lang_auto_detected, name)
         else -> getString(R.string.td_lang_auto)
@@ -437,36 +436,20 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
     )
   }
 
+  private fun labelFor(code: String, settings: DictationSettings): String =
+    if (settings.hinglish && Hinglish.appliesTo(code)) Hinglish.LABEL else ModelCatalogNative.labelFor(code)
+
   /** Shows what is missing, if anything. Returns true when dictation can start. */
   private fun refreshNotice(): Boolean {
-    val micGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-      PackageManager.PERMISSION_GRANTED
-    val models = engine.modelManager
-    val settings = DictationSettings.load(this)
-    val hasSherpaReady = SherpaCatalogNative.find(settings.activeEngine)?.let {
-      models.hasSherpaModel(it.id)
-    } == true
-    val notice = when {
-      (!models.hasAnySpeechPack() && !hasSherpaReady) || !models.hasVad() -> Notice(
-        R.string.td_notice_model_title, R.string.td_notice_model_action
-      ) { openApp("languages") }
-      !micGranted -> Notice(
-        R.string.td_notice_mic_title, R.string.td_notice_mic_action
-      ) { openApp("onboarding?from=microphone") }
-      else -> null
-    }
+    val missing = MissingSetup.find(this, engine.modelManager)
+    val notice = missing?.let { Notice(it.title, it.action) { openApp(it.route) } }
     keyboard?.showNotice(notice)
     return notice == null
   }
 
   private fun openApp(route: String) {
     abandonSession()
-    startActivity(
-      Intent(Intent.ACTION_VIEW, Uri.parse("tinydictate:///$route")).apply {
-        setPackage(packageName)
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      }
-    )
+    openTinyDictate(route)
   }
 
   private fun switchToPreviousKeyboard() {
@@ -499,17 +482,5 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
       }
     }
     return EnterKey(R.drawable.td_enter, R.string.td_cd_enter)
-  }
-
-  private fun isPasswordField(info: EditorInfo?): Boolean {
-    val type = info?.inputType ?: return false
-    val variation = type and InputType.TYPE_MASK_VARIATION
-    return when (type and InputType.TYPE_MASK_CLASS) {
-      InputType.TYPE_CLASS_TEXT -> variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-        variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-        variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-      InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
-      else -> false
-    }
   }
 }

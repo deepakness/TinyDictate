@@ -22,6 +22,8 @@ export interface SetupStatus {
   imeEnabled: boolean;
   imeSelected: boolean;
   recognitionServiceSelected: boolean;
+  /** Unavailable before Android 13 and in the Google Play build. */
+  floatingButton: 'unavailable' | 'off' | 'on';
   hasVad: boolean;
   hasPara: boolean;
   hasLid: boolean;
@@ -60,6 +62,10 @@ export interface DictationSettings {
   preferredLanguages: string[];
   lastDetectedLanguage: string;
   customWords: string;
+  /** Writes Hindi in Latin letters. */
+  hinglish: boolean;
+  /** The person agreed to what the floating button may access. It stays away until then. */
+  floatingButtonAgreed: boolean;
 }
 
 export interface DictationDeltaEvent {
@@ -186,6 +192,8 @@ interface TinyAsrNativeModuleInterface {
   getSetupStatus(): Promise<SetupStatus>;
   copyToClipboard(text: string): boolean;
   openInputMethodSettings(): boolean;
+  openFloatingButtonSettings(): boolean;
+  turnOffFloatingButton(): boolean;
   showInputMethodPicker(): boolean;
   openVoiceInputSettings(): boolean;
   openAppSettings(): boolean;

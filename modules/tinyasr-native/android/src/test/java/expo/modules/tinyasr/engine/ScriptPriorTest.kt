@@ -50,4 +50,14 @@ class ScriptPriorTest {
     assertEquals("hi", mem.recall("com.whatsapp"))
     assertEquals("ru", mem.recall("com.telegram"))
   }
+
+  @Test
+  fun latinTextDoesNotRuleOutHindiThatIsWrittenInLatin() {
+    val candidates = listOf(LanguageChoice("en.tzf", "en", "English"), LanguageChoice("hi-mr-ur.tzf", "hi", "Hindi"))
+    val text = "kal ki meeting ka link bhej do"
+    assertEquals("en", ScriptPrior.inferCandidate(text, candidates)?.code)
+    assertNull(ScriptPrior.inferCandidate(text, candidates, hinglish = true))
+    assertEquals("hi", ScriptPrior.inferCandidate("कल की मीटिंग", candidates, hinglish = true)?.code)
+    assertEquals("en", ScriptPrior.inferCandidate(text, candidates.take(1), hinglish = true)?.code)
+  }
 }

@@ -11,6 +11,7 @@ import {
   resolveUserLanguages,
   searchLanguages,
   suggestLanguages,
+  writtenLanguageLabel,
 } from '../src/data/languages';
 import { CORE_ASSETS, MODEL_PACKS, formatBytes } from '../src/data/modelCatalog';
 
@@ -93,4 +94,11 @@ test('sizes are short and readable', () => {
   assert.equal(formatBytes(714826), '698 KB');
   assert.equal(formatBytes(3877996), '3.7 MB');
   assert.equal(formatBytes(33400935), '32 MB');
+});
+
+test('Hindi is found as Hinglish and is called that when it is written that way', () => {
+  assert.equal(searchLanguages('hinglish')[0].code, 'hi');
+  assert.equal(writtenLanguageLabel('hi', true), 'Hinglish');
+  assert.equal(writtenLanguageLabel('hi', false), 'Hindi');
+  assert.equal(writtenLanguageLabel('mr', true), 'Marathi');
 });

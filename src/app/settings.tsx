@@ -33,6 +33,21 @@ export default function SettingsScreen() {
         />
       </Section>
 
+      {setup && setup.floatingButton !== 'unavailable' ? (
+        <Section>
+          <Row
+            title="Floating button"
+            detail={
+              setup.floatingButton === 'on' && settings.floatingButtonAgreed
+                ? 'On. Appears when you select a text field'
+                : 'Dictate in any app and keep your own keyboard'
+            }
+            trailing={<Chevron />}
+            onPress={() => router.push('/floating-button')}
+          />
+        </Section>
+      ) : null}
+
       <Section title="Voice keyboard">
         {setup && !setup.imeEnabled ? (
           <Row

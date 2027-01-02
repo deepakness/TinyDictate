@@ -20,7 +20,11 @@ data class DictationSettings(
   val themeMode: String = "system",
   val preferredLanguages: List<String> = emptyList(),
   val lastDetectedLanguage: String = "",
-  val customWords: String = ""
+  val customWords: String = "",
+  /** Hindi is written in Latin letters. */
+  val hinglish: Boolean = false,
+  /** The person agreed to what the floating button uses the accessibility service for. */
+  val floatingButtonAgreed: Boolean = false
 ) {
   fun toMap(): Map<String, Any> = mapOf(
     "activePackFile" to activePackFile,
@@ -39,7 +43,9 @@ data class DictationSettings(
     "themeMode" to themeMode,
     "preferredLanguages" to preferredLanguages,
     "lastDetectedLanguage" to lastDetectedLanguage,
-    "customWords" to customWords
+    "customWords" to customWords,
+    "hinglish" to hinglish,
+    "floatingButtonAgreed" to floatingButtonAgreed
   )
 
   companion object {
@@ -64,6 +70,8 @@ data class DictationSettings(
     private const val KEY_PREFERRED_LANGUAGES = "preferred_languages"
     private const val KEY_LAST_DETECTED_LANG = "last_detected_language"
     private const val KEY_CUSTOM_WORDS = "custom_words"
+    private const val KEY_HINGLISH = "hinglish"
+    private const val KEY_FLOATING_BUTTON_AGREED = "floating_button_agreed"
 
     private fun prefs(context: Context): SharedPreferences =
       context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -98,7 +106,9 @@ data class DictationSettings(
         themeMode = normalizeThemeMode(p.getString(KEY_THEME_MODE, "system")),
         preferredLanguages = parseList(p.getString(KEY_PREFERRED_LANGUAGES, "")),
         lastDetectedLanguage = p.getString(KEY_LAST_DETECTED_LANG, "") ?: "",
-        customWords = p.getString(KEY_CUSTOM_WORDS, "") ?: ""
+        customWords = p.getString(KEY_CUSTOM_WORDS, "") ?: "",
+        hinglish = p.getBoolean(KEY_HINGLISH, false),
+        floatingButtonAgreed = p.getBoolean(KEY_FLOATING_BUTTON_AGREED, false)
       )
     }
 
@@ -132,7 +142,9 @@ data class DictationSettings(
         },
         preferredLanguages = patchedPreferred,
         lastDetectedLanguage = (patch["lastDetectedLanguage"] as? String) ?: current.lastDetectedLanguage,
-        customWords = (patch["customWords"] as? String) ?: current.customWords
+        customWords = (patch["customWords"] as? String) ?: current.customWords,
+        hinglish = (patch["hinglish"] as? Boolean) ?: current.hinglish,
+        floatingButtonAgreed = (patch["floatingButtonAgreed"] as? Boolean) ?: current.floatingButtonAgreed
       )
       prefs(context).edit()
         .putString(KEY_ACTIVE_PACK, next.activePackFile)
@@ -152,6 +164,8 @@ data class DictationSettings(
         .putString(KEY_PREFERRED_LANGUAGES, next.preferredLanguages.joinToString(","))
         .putString(KEY_LAST_DETECTED_LANG, next.lastDetectedLanguage)
         .putString(KEY_CUSTOM_WORDS, next.customWords)
+        .putBoolean(KEY_HINGLISH, next.hinglish)
+        .putBoolean(KEY_FLOATING_BUTTON_AGREED, next.floatingButtonAgreed)
         .apply()
       return next
     }

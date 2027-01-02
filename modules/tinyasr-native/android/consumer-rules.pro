@@ -3,5 +3,6 @@
 -keep class expo.modules.tinyasr.TinyAsrExpoModule { *; }
 -keep class expo.modules.tinyasr.ime.TinyDictateImeService { *; }
 -keep class expo.modules.tinyasr.recognition.TinyDictateRecognitionService { *; }
+-keep class expo.modules.tinyasr.bubble.FloatingButtonService { *; }
 -keep class expo.modules.tinyasr.file.AudioTranscriptionService { *; }
 -keep class com.k2fsa.sherpa.onnx.** { *; }

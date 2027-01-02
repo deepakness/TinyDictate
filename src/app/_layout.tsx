@@ -65,6 +65,7 @@ function Navigator() {
         <Stack.Screen name="transcript" options={{ title: '' }} />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
         <Stack.Screen name="my-words" options={{ title: 'My words' }} />
+        <Stack.Screen name="floating-button" options={{ title: 'Floating button' }} />
         <Stack.Screen name="advanced" options={{ title: 'Advanced' }} />
         <Stack.Screen name="about" options={{ title: 'About and privacy' }} />
       </Stack>

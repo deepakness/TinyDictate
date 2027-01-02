@@ -10,7 +10,7 @@ import { LanguageSheet } from '@/components/LanguageSheet';
 import { MicDock } from '@/components/MicDock';
 import { ModelUpdate } from '@/components/ModelUpdate';
 import { Chevron, Row, TabHeader } from '@/components/ui';
-import { languageLabel } from '@/data/languages';
+import { writtenLanguageLabel } from '@/data/languages';
 import { requestMicrophone } from '@/data/permissions';
 import { useAppState } from '@/state/AppState';
 import { useDictation } from '@/state/useDictation';
@@ -46,10 +46,10 @@ function Dictate() {
 
   const languageName = () => {
     if (languages.length === 0) return undefined;
-    if (languages.length === 1) return languages[0].label;
-    if (!auto) return languageLabel(settings.activeLanguage);
+    if (languages.length === 1) return writtenLanguageLabel(languages[0].code, settings.hinglish);
+    if (!auto) return writtenLanguageLabel(settings.activeLanguage, settings.hinglish);
     return isActive && dictation.detected
-      ? `Auto, now ${languageLabel(dictation.detected)}`
+      ? `Auto, now ${writtenLanguageLabel(dictation.detected, settings.hinglish)}`
       : 'Auto';
   };
 
@@ -115,7 +115,7 @@ function Dictate() {
           status={dictation.status}
           language={languageName()}
           onPress={onMic}
-          onLanguage={languages.length > 1 && !isActive ? () => setSheetOpen(true) : undefined}
+          onLanguage={(languages.length > 1 || languages[0]?.code === 'hi') && !isActive ? () => setSheetOpen(true) : undefined}
         />
         <View style={styles.actions}>
           {isActive ? (

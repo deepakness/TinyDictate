@@ -1,5 +1,6 @@
 package expo.modules.tinyasr.file
 
+import expo.modules.tinyasr.engine.Hinglish
 import expo.modules.tinyasr.engine.TinyAsrNative
 import expo.modules.tinyasr.engine.TranscriptAssembler
 import org.json.JSONArray
@@ -18,6 +19,7 @@ internal class RecognizedPiece(
 internal class PieceRecognizer(
   private val beamWidth: Int,
   private val customWords: String,
+  private val hinglish: Boolean,
   private val isStopped: () -> Boolean,
   private val onAudioDone: (samples: Int) -> Unit
 ) {
@@ -54,7 +56,8 @@ internal class PieceRecognizer(
     fun drain() {
       while (!isStopped()) {
         val words = TranscriptAssembler.parseWordArray(JSONArray(TinyAsrNative.nativeFileNext(file) ?: return))
-        val text = TranscriptAssembler.formatWords(words).trim()
+        var text = TranscriptAssembler.formatWords(words).trim()
+        if (hinglish && Hinglish.appliesTo(language.code)) text = Hinglish.romanize(text)
         if (text.isEmpty()) continue
         words.mapTo(wordTimes) { offset + (it.start + it.end) / 2 }
         segments.add(

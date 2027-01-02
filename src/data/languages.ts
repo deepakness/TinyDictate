@@ -81,6 +81,13 @@ export function languageLabel(code: string): string {
   return match?.label ?? code.toUpperCase();
 }
 
+export const HINGLISH_LABEL = 'Hinglish';
+
+/** How the language is written while dictating: Hindi can be written in Latin letters. */
+export function writtenLanguageLabel(code: string, hinglish: boolean): string {
+  return hinglish && code === 'hi' ? HINGLISH_LABEL : languageLabel(code);
+}
+
 export function searchLanguages(query: string): Language[] {
   const q = query.trim().toLowerCase();
   if (!q) return ALL_LANGUAGES;
@@ -88,7 +95,8 @@ export function searchLanguages(query: string): Language[] {
     (l) =>
       l.label.toLowerCase().includes(q) ||
       l.nativeName?.toLowerCase().includes(q) ||
-      l.code.toLowerCase() === q
+      l.code.toLowerCase() === q ||
+      (l.code === 'hi' && q.length > 2 && HINGLISH_LABEL.toLowerCase().startsWith(q))
   );
   const rank = (l: Language) =>
     l.code.toLowerCase() === q ? 0 : l.label.toLowerCase().startsWith(q) ? 1 : 2;

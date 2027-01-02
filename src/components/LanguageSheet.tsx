@@ -4,6 +4,7 @@ import { ScrollView } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { Sheet } from '@/components/Sheet';
 import { Row } from '@/components/ui';
+import { HINGLISH_LABEL } from '@/data/languages';
 import { useAppState } from '@/state/AppState';
 import { useTheme } from '@/theme';
 
@@ -17,8 +18,8 @@ export function LanguageSheet({ open, onClose }: { open: boolean; onClose: () =>
   const auto = settings.activeLanguage === 'auto' && !single;
   const check = <Icon name="checkmark" size={22} color={colors.accent} />;
 
-  const pick = (choice: Parameters<typeof selectLanguage>[0]) => {
-    selectLanguage(choice);
+  const pick = (...choice: Parameters<typeof selectLanguage>) => {
+    selectLanguage(...choice);
     onClose();
   };
 
@@ -35,21 +36,32 @@ export function LanguageSheet({ open, onClose }: { open: boolean; onClose: () =>
           />
         ) : null}
         {available.map((language) => {
-          const selected =
+          const active =
             single ||
             (!auto &&
               language.code === settings.activeLanguage &&
               language.packFile === settings.activePackFile);
-          return (
-            <Row
-              key={language.key}
-              title={language.label}
-              detail={language.nativeName}
-              selected={selected}
-              trailing={selected ? check : null}
-              onPress={() => pick(language)}
-            />
-          );
+          // The same language, written in two ways.
+          const choices =
+            language.code === 'hi'
+              ? [
+                  { title: language.label, detail: language.nativeName, hinglish: false },
+                  { title: HINGLISH_LABEL, detail: 'Hindi in English letters', hinglish: true },
+                ]
+              : [{ title: language.label, detail: language.nativeName, hinglish: undefined }];
+          return choices.map(({ title, detail, hinglish }) => {
+            const selected = active && (hinglish === undefined || hinglish === settings.hinglish);
+            return (
+              <Row
+                key={`${language.key}:${title}`}
+                title={title}
+                detail={detail}
+                selected={selected}
+                trailing={selected ? check : null}
+                onPress={() => pick(language, hinglish)}
+              />
+            );
+          });
         })}
         <Row
           icon="add"

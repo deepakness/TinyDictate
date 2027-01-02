@@ -49,7 +49,11 @@ class TranscriptAssembler {
   /** The new session's first words are final, so only a full rewrite can bring the duplicate back. */
   private var boundaryCommitted = false
 
+  /** Writes the words of the current session in Latin letters. Words of earlier sessions stay as they are. */
+  var hinglish = false
+
   fun reset() {
+    hinglish = false
     frozenCommittedWords.clear()
     committedWords.clear()
     openWords = emptyList()
@@ -94,6 +98,16 @@ class TranscriptAssembler {
       endOfTurnDetected = false,
       endOfTurnProbability = 0.0
     )
+  }
+
+  private fun inHinglish(event: AsrEvent): AsrEvent {
+    fun write(words: List<AsrWord>) = words.map { it.copy(text = Hinglish.romanize(it.text)) }
+    return when (event) {
+      is AsrEvent.Commit -> AsrEvent.Commit(write(event.words))
+      is AsrEvent.Replace -> AsrEvent.Replace(write(event.words))
+      is AsrEvent.Partial -> AsrEvent.Partial(write(event.open), write(event.tail))
+      is AsrEvent.Eou -> event
+    }
   }
 
   private fun shifted(words: List<AsrWord>): List<AsrWord> =
@@ -204,7 +218,7 @@ class TranscriptAssembler {
 
   /** [finished]: these are the last events of the session, so words that are missing now never come back. */
   fun applyEventsJson(json: String, finished: Boolean = false): TranscriptDelta {
-    val events = parseEvents(json)
+    val events = parseEvents(json).let { if (hinglish) it.map(::inHinglish) else it }
     val onScreen = openWords + tailWords
     val committedBefore = committedWords.size
     var newlyCommitted = StringBuilder()
