@@ -54,13 +54,16 @@ object Hinglish {
 
   /**
    * One spelling for words that are written in several ways: फ़ोन and फोन, हिन्दी and हिंदी, हाँ and हां.
+   * The dot stays on ड़ and ढ़, which are other letters: मोड़ is a turn, and मोड is "mode".
    */
   internal fun normalize(word: String): String {
     val plain = StringBuilder(word.length)
     for (ch in word) {
       when (ch) {
-        NUKTA, ZWNJ, ZWJ -> Unit
+        ZWNJ, ZWJ -> Unit
+        NUKTA -> if (plain.lastOrNull() == 'ड' || plain.lastOrNull() == 'ढ') plain.append(ch)
         'ँ' -> plain.append('ं')
+        '\u095C', '\u095D' -> plain.append(COMPOSED.getValue(ch)).append(NUKTA)
         in COMPOSED -> plain.append(COMPOSED.getValue(ch))
         else -> plain.append(ch)
       }

@@ -45,6 +45,7 @@ internal class FloatingButton(
   private var button: FloatingButtonView? = null
   private var words: TextView? = null
   private var slide: ValueAnimator? = null
+  private var dragging = false
   private var placement = ButtonPlacement(
     atRight = prefs.getBoolean(KEY_AT_RIGHT, true),
     height = prefs.getFloat(KEY_HEIGHT, ButtonPlacement().height)
@@ -68,8 +69,10 @@ internal class FloatingButton(
         onTap()
       }
       view.setOnLongClickListener {
+        // Before the button goes away. Android would only do it afterwards.
+        it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         onHold()
-        true // Android vibrates by itself.
+        true
       }
       if (!add(view, buttonParams)) return
       button = view
@@ -81,12 +84,13 @@ internal class FloatingButton(
       }
     }
     button?.isHapticFeedbackEnabled = DictationSettings.load(service).hapticFeedback
-    place()
+    if (!dragging && slide?.isRunning != true) place()
     button?.showPhase(phase)
   }
 
   fun hide() {
     slide?.cancel()
+    dragging = false
     button?.let { windows.removeViewImmediate(it) }
     button = null
   }
@@ -190,7 +194,6 @@ internal class FloatingButton(
     var startY = 0f
     var fromX = 0
     var fromY = 0
-    var dragging = false
     view.setOnTouchListener { _, event ->
       when (event.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
@@ -218,7 +221,11 @@ internal class FloatingButton(
             windows.updateViewLayout(view, buttonParams)
           }
         }
-        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) settle()
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) {
+          settle()
+          dragging = false
+          return@setOnTouchListener true
+        }
       }
       dragging
     }

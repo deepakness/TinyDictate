@@ -20,6 +20,7 @@ import expo.modules.tinyasr.engine.DictationSettings
 import expo.modules.tinyasr.engine.TinyAsrEngine
 import expo.modules.tinyasr.engine.TranscriptDelta
 import expo.modules.tinyasr.ime.DictationEditor
+import expo.modules.tinyasr.ime.FieldIdentity
 import expo.modules.tinyasr.ime.MissingSetup
 import expo.modules.tinyasr.ime.Phase
 import expo.modules.tinyasr.ime.openTinyDictate
@@ -44,6 +45,8 @@ class FloatingButtonService : AccessibilityService() {
   private val editor = DictationEditor { connection }
 
   private var phase = Phase.IDLE
+
+  private var selectedField: FieldIdentity? = null
 
   /** The person put the button away until they select a text field again. */
   private var hiddenHere = false
@@ -93,9 +96,12 @@ class FloatingButtonService : AccessibilityService() {
   private inner class FieldWatcher : InputMethod(this) {
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
       super.onStartInput(attribute, restarting)
-      // Same field: apps do this while we type into it, so keep the dictation.
-      if (!restarting) {
-        abandonSession()
+      val field = FieldIdentity(attribute)
+      // Apps restart the same field while we type into it, so keep the dictation then.
+      if (!restarting || field != selectedField) {
+        selectedField = field
+        // Unfinished words belong to the previous field, so they must not end up in this one.
+        if (phase != Phase.IDLE) stopEngine()
         editor.reset()
         connection.reset()
         hiddenHere = false

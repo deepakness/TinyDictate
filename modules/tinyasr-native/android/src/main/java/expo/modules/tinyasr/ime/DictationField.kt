@@ -55,6 +55,17 @@ internal fun isPasswordType(type: Int): Boolean {
   }
 }
 
+/** Tells fields apart. Some apps move to another field without saying that the first one is finished. */
+internal data class FieldIdentity(val app: String?, val id: Int, val name: String?, val kind: Int) {
+  constructor(info: EditorInfo) : this(
+    info.packageName,
+    info.fieldId,
+    info.fieldName,
+    // Without the flags, which apps change while someone types.
+    info.inputType and (InputType.TYPE_MASK_CLASS or InputType.TYPE_MASK_VARIATION)
+  )
+}
+
 /** A field for words, not for numbers, dates or passwords. */
 internal fun takesDictation(type: Int): Boolean =
   type and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT && !isPasswordType(type)

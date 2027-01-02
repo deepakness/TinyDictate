@@ -1,11 +1,26 @@
 package expo.modules.tinyasr.ime
 
 import android.text.InputType
+import android.view.inputmethod.EditorInfo
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DictationFieldTest {
+  @Test
+  fun tellsFieldsApart() {
+    fun field(type: Int, id: Int = 1) = EditorInfo().apply {
+      packageName = "app"
+      fieldId = id
+      inputType = type
+    }
+    val text = InputType.TYPE_CLASS_TEXT
+    val first = FieldIdentity(field(text))
+    assertTrue(first == FieldIdentity(field(text or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)))
+    assertFalse(first == FieldIdentity(field(text, id = 2)))
+    assertFalse(first == FieldIdentity(field(text or InputType.TYPE_TEXT_VARIATION_PASSWORD)))
+  }
+
   @Test
   fun onlyFieldsForWordsTakeDictation() {
     val text = InputType.TYPE_CLASS_TEXT

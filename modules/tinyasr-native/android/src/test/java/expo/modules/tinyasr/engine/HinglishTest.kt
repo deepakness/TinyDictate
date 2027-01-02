@@ -20,6 +20,9 @@ class HinglishTest {
   @Test
   fun `Hindi words that look like English ones stay Hindi`() {
     check("मेरे पास नौकरी है", "mere paas naukri hai")
+    check("गुड़ good गुड", "gud good good")
+    check("अगले मोड़ पर", "agle mod par")
+    check("गाड़ी गा\u095Cी", "gaadi gaadi")
     check("गाना बस चल रहा है", "gana bas chal raha hai")
   }
 
