@@ -37,6 +37,7 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
 
   private var keyboard: VoiceKeyboardView? = null
   private var lastTheme: KeyboardTheme? = null
+  private var wordSwipe: WordSwipeSession? = null
   private val editor = DictationEditor { currentInputConnection }
 
   private var phase = Phase.IDLE
@@ -90,6 +91,7 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
       keyboard?.showPhase(Phase.IDLE)
     }
     editor.reset()
+    wordSwipe = null
     engine.clearRecentUtteranceAudio()
     keyboard?.showEnterKey(enterKeyFor(info))
     refreshLanguage()
@@ -109,6 +111,7 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
   }
 
   override fun onFinishInputView(finishingInput: Boolean) {
+    wordSwipe = null
     abandonSession()
     super.onFinishInputView(finishingInput)
   }
@@ -143,12 +146,21 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
   }
 
   override fun onBackspace() {
+    wordSwipe = null
     forgetDictation()
     sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
   }
 
-  override fun onSelectWords(count: Int) {
-    currentInputConnection?.selectLastWords(count)
+  override fun onSelectWords(count: Int): Boolean {
+    val ic = currentInputConnection ?: return false
+    if (count <= 0) {
+      val active = wordSwipe
+      wordSwipe = null
+      active?.select(ic, 0)
+      return false
+    }
+    val active = wordSwipe ?: WordSwipeSession.start(ic)?.also { wordSwipe = it } ?: return false
+    return active.select(ic, count)
   }
 
   override fun onEnter() {
@@ -294,6 +306,7 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
 
   private fun forgetDictation() {
     editor.reset()
+    wordSwipe = null
     engine.clearRecentUtteranceAudio()
     keyboard?.showUndo(false)
   }

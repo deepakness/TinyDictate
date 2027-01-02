@@ -60,7 +60,7 @@ internal class VoiceKeyboardView(
     fun onPickKeyboard()
     fun onCancel()
     fun onBackspace()
-    fun onSelectWords(count: Int)
+    fun onSelectWords(count: Int): Boolean
     fun onEnter()
     fun onKeyFeedback(view: View)
   }
@@ -431,12 +431,14 @@ internal class VoiceKeyboardView(
 
   /**
    * One action per tap (also from TalkBack), repeating while the key is held down. Swiping left
-   * reports the number of steps to [onSwipe], and lifting the finger there runs the action once.
+   * reports the number of steps to [onSwipe], and lifting the finger runs [action] only when
+   * [onSwipe] actually selected text.
    */
   @SuppressLint("ClickableViewAccessibility")
-  private fun View.repeatWhileHeld(onSwipe: (Int) -> Unit, action: () -> Unit) {
+  private fun View.repeatWhileHeld(onSwipe: (Int) -> Boolean, action: () -> Unit) {
     var repeated = false
     var swiped = false
+    var hasSelection = false
     var steps = 0
     var downX = 0f
     val repeat = object : Runnable {
@@ -457,6 +459,7 @@ internal class VoiceKeyboardView(
         MotionEvent.ACTION_DOWN -> {
           repeated = false
           swiped = false
+          hasSelection = false
           steps = 0
           downX = event.x
           postDelayed(repeat, ViewConfiguration.getLongPressTimeout().toLong())
@@ -465,20 +468,34 @@ internal class VoiceKeyboardView(
           val next = ((downX - event.x) / dp(SWIPE_STEP)).toInt().coerceAtLeast(0)
           if (!repeated && next != steps) {
             removeCallbacks(repeat)
-            swiped = true
+            if (!swiped) {
+              swiped = true
+              parent?.requestDisallowInterceptTouchEvent(true)
+              isPressed = false
+            }
             steps = next
-            actions.onKeyFeedback(this)
-            onSwipe(next)
+            val selected = onSwipe(next)
+            if (selected || next == 0) {
+              actions.onKeyFeedback(this)
+            }
+            hasSelection = selected
           }
         }
         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
           removeCallbacks(repeat)
-          if (steps > 0) {
-            if (event.actionMasked == MotionEvent.ACTION_UP) action() else onSwipe(0)
+          if (swiped) {
+            parent?.requestDisallowInterceptTouchEvent(false)
           }
+          if (hasSelection) {
+            if (event.actionMasked == MotionEvent.ACTION_UP) action() else onSwipe(0)
+          } else if (swiped) {
+            onSwipe(0)
+          }
+          hasSelection = false
+          if (swiped) return@setOnTouchListener true
         }
       }
-      false
+      swiped
     }
   }
 
