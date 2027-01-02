@@ -1,6 +1,6 @@
 {
   "name": "tinydictate",
-  "version": "1.4.3",
+  "version": "1.5.0",
   "description": "Private, offline voice typing for Android. A voice keyboard that works in every app.",
   "license": "MIT",
   "private": true,

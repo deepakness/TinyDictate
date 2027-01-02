@@ -23,6 +23,7 @@ import {
   downloadSizeLabel,
   findLanguage,
   missingDownloads,
+  notYetChosen,
   searchLanguages,
   suggestLanguages,
   totalBytes,
@@ -160,9 +161,17 @@ function ChooseLanguages({ onNext }: StepProps) {
 
   // The order stays put while selecting: what was suggested, then popular, then everything else.
   const shown = useMemo(() => {
-    if (query.trim()) return searchLanguages(query);
     const first = initial.map(findLanguage).filter((l): l is Language => Boolean(l));
-    return [...new Set([...first, ...POPULAR_LANGUAGES, ...ALL_LANGUAGES])];
+    // Someone who still has an older model of a language sees that one, not both.
+    const older = first.filter((l) => l.replacedBy);
+    if (query.trim()) {
+      const found = searchLanguages(query);
+      return [
+        ...older.filter((l) => found.some((f) => f.key === l.replacedBy)),
+        ...notYetChosen(found, older),
+      ];
+    }
+    return [...new Set([...first, ...notYetChosen([...POPULAR_LANGUAGES, ...ALL_LANGUAGES], older)])];
   }, [initial, query]);
 
   const toggle = (key: string) =>

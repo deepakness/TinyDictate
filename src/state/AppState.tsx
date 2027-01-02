@@ -24,13 +24,15 @@ import { findAsrModel, modelSupportsLanguage } from '@/data/extraModels';
 import {
   LID_FILE,
   VAD_FILE,
+  availableUpdates,
   findLanguage,
   missingDownloads,
   resolveUserLanguages,
+  upgradeLanguages,
   type DownloadItem,
   type Language,
 } from '@/data/languages';
-import { CORE_ASSETS, getDownloadUrl } from '@/data/modelCatalog';
+import { CORE_ASSETS } from '@/data/modelCatalog';
 
 export interface Download extends DownloadItem {
   status: 'queued' | 'active' | 'failed';
@@ -48,7 +50,7 @@ export interface SherpaDownloadState {
 }
 
 export const DEFAULT_SETTINGS: DictationSettings = {
-  activePackFile: 'en-ru-uk.tzf',
+  activePackFile: 'en.tzf',
   activeLanguage: 'auto',
   activeEngine: 'tinyasr',
   fileEngine: 'auto',
@@ -92,6 +94,11 @@ interface AppStateValue {
   /** Combined progress of the current downloads, 0 to 1. */
   downloadProgress: number;
   downloadError: string | null;
+  /** Better versions of models the user has, until they are downloaded. */
+  modelUpdates: DownloadItem[];
+  /** The current models keep working until the new ones are ready. */
+  updateModels: () => void;
+  cancelModelUpdates: () => void;
   refresh: () => Promise<void>;
   updateSettings: (patch: Partial<DictationSettings>) => Promise<void>;
   setLanguages: (keys: string[]) => Promise<void>;
@@ -116,6 +123,7 @@ export function useAppState(): AppStateValue {
 
 export function AppStateProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
+  const [timesOpened, setTimesOpened] = useState(0);
   const [deviceRamGb, setDeviceRamGb] = useState(6);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [setup, setSetup] = useState<SetupStatus | null>(null);
@@ -154,7 +162,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const appSub = NativeAppState.addEventListener('change', (state) => {
-      if (state === 'active') refresh();
+      if (state !== 'active') return;
+      setTimesOpened((times) => times + 1);
+      refresh();
     });
 
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial load from native storage
@@ -211,10 +221,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     const native = getNativeModule();
     let next: Download | undefined;
     while ((next = queue.current.find((d) => d.status === 'queued'))) {
-      const { file, gzFile, bytes } = next;
+      const { file, bytes } = next;
       patchDownload(file, { status: 'active', progress: 0 });
       try {
-        await native.downloadModel(file, getDownloadUrl(gzFile), bytes);
+        await native.downloadModel(file, bytes);
         setFinishedBytes((total) => total + bytes);
         setModels(await native.getInstalledModels());
         publish(queue.current.filter((d) => d.file !== file));
@@ -230,18 +240,22 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     await refresh();
   }, [patchDownload, publish, refresh]);
 
-  const downloadFor = useCallback(
-    (keys: string[]) => {
-      const installed = models.map((m) => m.fileName);
+  const enqueue = useCallback(
+    (items: DownloadItem[]) => {
       const running = queue.current.filter((d) => d.status !== 'failed');
-      const added = missingDownloads(keys, installed)
+      const added = items
         .filter((item) => !running.some((d) => d.file === item.file))
-        .map((item): Download => ({ ...item, status: 'queued', progress: 0 }));
+        .map(({ file, bytes }): Download => ({ file, bytes, status: 'queued', progress: 0 }));
       setDownloadError(null);
       publish([...running, ...added]);
       runQueue();
     },
-    [models, publish, runQueue]
+    [publish, runQueue]
+  );
+
+  const downloadFor = useCallback(
+    (keys: string[]) => enqueue(missingDownloads(keys, models.map((m) => m.fileName))),
+    [enqueue, models]
   );
 
   const ensureVadDownloaded = useCallback(() => {
@@ -253,7 +267,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     if (running.some((d) => d.file === VAD_FILE)) return;
     publish([
       ...running,
-      { file: vadAsset.file, gzFile: vadAsset.gzFile, bytes: vadAsset.compressedBytes, status: 'queued', progress: 0 },
+      { file: vadAsset.file, bytes: vadAsset.compressedBytes, status: 'queued', progress: 0 },
     ]);
     runQueue();
   }, [models, publish, runQueue]);
@@ -272,7 +286,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const releasePacks = useCallback(
     async (packs: string[], remaining: Language[]) => {
       const native = getNativeModule();
-      const unused = packs.filter((pack) => !remaining.some((l) => l.packFile === pack));
+      // A better model for a remaining language may still be downloading.
+      const needed = [...remaining, ...upgradeLanguages(remaining)].map((l) => l.packFile);
+      const unused = packs.filter((pack) => !needed.includes(pack));
       const wasActive = queue.current.filter((d) => unused.includes(d.file) && d.status === 'active');
       publish(queue.current.filter((d) => !unused.includes(d.file)));
       wasActive.forEach((d) => native.cancelDownload(d.file));
@@ -286,15 +302,18 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const saveLanguages = useCallback(
     async (next: Language[]) => {
       const patch: Partial<DictationSettings> = { preferredLanguages: next.map((l) => l.key) };
-      const selected = next.some(
-        (l) => l.code === settings.activeLanguage && l.packFile === settings.activePackFile
-      );
-      if (!selected && next.length > 0) {
+      // The language may have moved to another model.
+      const sameCode = next.filter((l) => l.code === settings.activeLanguage);
+      const selected = sameCode.find((l) => l.packFile === settings.activePackFile) ?? sameCode[0];
+      if (selected) {
+        patch.activePackFile = selected.packFile;
+      } else if (next.length > 0) {
         patch.activeLanguage = 'auto';
         patch.activePackFile = next[0].packFile;
       }
       if (isNativeModuleAvailable) {
-        await releasePacks([...new Set(languages.map((l) => l.packFile))], next);
+        const packs = [...languages, ...upgradeLanguages(languages)].map((l) => l.packFile);
+        await releasePacks([...new Set(packs)], next);
         // Extra models are reached through a language, so do not leave one behind that none can use.
         const native = getNativeModule();
         const unused = [...installedSherpaModels, ...partialSherpaModels]
@@ -440,10 +459,51 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [refresh, settings.activeEngine, settings.fileEngine, updateSettings]
   );
 
-  const resumeDownloads = useCallback(
-    () => downloadFor(languages.map((l) => l.key)),
-    [downloadFor, languages]
+  const resumeDownloads = useCallback(() => {
+    const failed = queue.current.filter((d) => d.status === 'failed');
+    const missing = missingDownloads(languages.map((l) => l.key), installedFiles);
+    enqueue([...failed, ...missing.filter((item) => !failed.some((d) => d.file === item.file))]);
+  }, [enqueue, installedFiles, languages]);
+
+  const modelUpdates = useMemo(
+    () =>
+      availableUpdates(
+        languages,
+        installedFiles,
+        models.filter((m) => m.outdated).map((m) => m.fileName)
+      ),
+    [installedFiles, languages, models]
   );
+
+  const updateModels = useCallback(() => enqueue(modelUpdates), [enqueue, modelUpdates]);
+
+  const cancelModelUpdates = useCallback(() => {
+    const isUpdate = (d: Download) => modelUpdates.some((u) => u.file === d.file);
+    const active = queue.current.filter((d) => isUpdate(d) && d.status === 'active');
+    publish(queue.current.filter((d) => !isUpdate(d)));
+    active.forEach((d) => getNativeModule().cancelDownload(d.file));
+  }, [modelUpdates, publish]);
+
+  // Moves languages to their better model once it is here and loads, then drops the old one. Anything
+  // that gets in the way, such as a dictation in progress, leaves it for the next time the app opens.
+  const upgrading = useRef(false);
+  useEffect(() => {
+    const next = upgradeLanguages(languages);
+    const packs = next.filter((l) => !languages.includes(l)).map((l) => l.packFile);
+    if (packs.length === 0 || !packs.every((p) => installedFiles.includes(p))) return;
+    if (upgrading.current || !isNativeModuleAvailable) return;
+    upgrading.current = true;
+    (async () => {
+      for (const pack of packs) {
+        if (!(await getNativeModule().checkModel(pack))) return;
+      }
+      await saveLanguages(next);
+    })()
+      .catch((error) => console.warn('Could not switch to the better model', error))
+      .finally(() => {
+        upgrading.current = false;
+      });
+  }, [installedFiles, languages, saveLanguages, timesOpened]);
 
   const pendingBytes = downloads.reduce((sum, d) => sum + d.bytes, 0);
   const loadedBytes = downloads.reduce((sum, d) => sum + d.bytes * d.progress, finishedBytes);
@@ -472,6 +532,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       downloads,
       downloadProgress,
       downloadError,
+      modelUpdates,
+      updateModels,
+      cancelModelUpdates,
       refresh,
       updateSettings,
       setLanguages,
@@ -498,6 +561,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       downloads,
       downloadProgress,
       downloadError,
+      modelUpdates,
+      updateModels,
+      cancelModelUpdates,
       refresh,
       updateSettings,
       setLanguages,

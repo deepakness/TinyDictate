@@ -12,7 +12,7 @@ import {
   searchLanguages,
   suggestLanguages,
 } from '../src/data/languages';
-import { CORE_ASSETS, MODEL_PACKS, formatBytes, getDownloadUrl } from '../src/data/modelCatalog';
+import { CORE_ASSETS, MODEL_PACKS, formatBytes } from '../src/data/modelCatalog';
 
 const CORE_FILES = CORE_ASSETS.map((a) => a.file);
 
@@ -23,9 +23,7 @@ test('catalog entries are well formed and unique', () => {
   assert.equal(new Set(ALL_LANGUAGES.map((l) => l.key)).size, ALL_LANGUAGES.length);
   for (const pack of MODEL_PACKS) {
     assert.ok(pack.file.endsWith('.tzf'));
-    assert.equal(pack.gzFile, `${pack.file}.gz`);
     assert.ok(pack.compressedBytes > 25_000_000);
-    assert.ok(getDownloadUrl(pack.gzFile).startsWith('https://'));
   }
   assert.ok(POPULAR_LANGUAGES.every(Boolean));
 });
@@ -43,6 +41,16 @@ test('the Kotlin catalog lists the same languages as the TypeScript one', () => 
   }
 });
 
+test('every model has a checksum', () => {
+  const kotlin = readFileSync(
+    'modules/tinyasr-native/android/src/main/java/expo/modules/tinyasr/engine/ModelFiles.kt',
+    'utf8'
+  );
+  for (const { file } of [...CORE_ASSETS, ...MODEL_PACKS]) {
+    assert.match(kotlin, new RegExp(`"${file.replaceAll('.', '\\.')}" to "[0-9a-f]{64}"`), file);
+  }
+});
+
 test('search matches English names, native names and exact codes', () => {
   assert.equal(searchLanguages('hindi')[0].code, 'hi');
   assert.equal(searchLanguages('हिन्दी')[0].code, 'hi');
@@ -52,12 +60,12 @@ test('search matches English names, native names and exact codes', () => {
 });
 
 test('suggestions follow the device languages', () => {
-  assert.deepEqual(suggestLanguages(['hi-IN', 'en-IN']), ['hi-mr-ur.tzf:hi', 'en-ru-uk.tzf:en']);
+  assert.deepEqual(suggestLanguages(['hi-IN', 'en-IN']), ['hi-mr-ur.tzf:hi', 'en.tzf:en']);
   assert.deepEqual(suggestLanguages(['zh-Hant-TW']), ['zh.tzf:zh-Hant']);
   assert.deepEqual(suggestLanguages(['zh-CN']), ['zh.tzf:zh-Hans']);
   assert.equal(findLanguage(suggestLanguages(['nb-NO'])[0])?.code, 'no-Bokmål');
-  assert.deepEqual(suggestLanguages(['xx-YY']), ['en-ru-uk.tzf:en']);
-  assert.deepEqual(suggestLanguages([]), ['en-ru-uk.tzf:en']);
+  assert.deepEqual(suggestLanguages(['xx-YY']), ['en.tzf:en']);
+  assert.deepEqual(suggestLanguages([]), ['en.tzf:en']);
 });
 
 test('user languages fall back to the first language of an unclaimed pack', () => {

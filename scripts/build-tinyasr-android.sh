@@ -6,7 +6,7 @@
 set -euo pipefail
 
 # Pinned so every build uses the same engine. Update deliberately, then run `npm run test:native`.
-TINYASR_COMMIT="c2e03f26442ab2e4b9e14c3919a85eede2f86d84"
+TINYASR_COMMIT="1aeee83863b9fd795a8b994965d379735dfdab67"
 NDK_VERSION="27.1.12297006"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

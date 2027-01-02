@@ -9,6 +9,8 @@ import java.io.InputStream
 import java.io.PushbackInputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.DigestOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -17,7 +19,9 @@ import java.util.zip.GZIPInputStream
 data class InstalledModelInfo(
   val fileName: String,
   val sizeBytes: Long,
-  val path: String
+  val path: String,
+  /** A newer version of this model is available. */
+  val outdated: Boolean = false
 )
 
 /**
@@ -34,6 +38,9 @@ class ModelManager(context: Context) {
   private val sherpaRootDir = File(appContext.filesDir, "sherpa_models")
   private val activeCancels = ConcurrentHashMap<String, AtomicBoolean>()
   private val preferredMirrorBase = AtomicReference<String?>(null)
+
+  /** Checksum of each downloaded model, to tell when a newer one is available. */
+  private val checksums = appContext.getSharedPreferences("model_checksums", Context.MODE_PRIVATE)
 
   init {
     modelsDir.mkdirs()
@@ -268,7 +275,10 @@ class ModelManager(context: Context) {
     return files
       .filter { it.isFile && !it.name.endsWith(".tmp") && it.length() > 0L }
       .sortedBy { it.name }
-      .map { InstalledModelInfo(it.name, it.length(), it.absolutePath) }
+      .map {
+        val outdated = ModelFiles.isOutdated(it.name, checksums.getString(it.name, null))
+        InstalledModelInfo(it.name, it.length(), it.absolutePath, outdated)
+      }
   }
 
   /**
@@ -320,16 +330,17 @@ class ModelManager(context: Context) {
 
   /**
    * Downloads `<fileName>.gz` using automatic multi-mirror failover (GitHub Raw -> Hugging Face ->
-   * jsDelivr for core files <18 MB), decompresses on the fly into `<fileName>.tmp`, and atomically
-   * moves it to `<fileName>`.
+   * jsDelivr for core files <18 MB), decompresses on the fly into `<fileName>.tmp`, checks it against
+   * [ModelFiles], and atomically moves it to `<fileName>`. A model that is already there stays usable
+   * until then.
    */
   fun downloadAndDecompress(
     fileName: String,
-    urlString: String,
     expectedCompressedBytes: Long,
     onProgress: (downloadedBytes: Long, totalBytes: Long, progress: Double) -> Unit
   ): InstalledModelInfo {
     val cleanName = sanitizeFileName(fileName)
+    val expectedSha256 = requireNotNull(ModelFiles.sha256(cleanName)) { "Unknown model: $cleanName" }
     val cancelFlag = AtomicBoolean(false)
     activeCancels[cleanName]?.set(true)
     activeCancels[cleanName] = cancelFlag
@@ -338,7 +349,6 @@ class ModelManager(context: Context) {
     val tmpFile = File(getModelsDir(), "$cleanName.tmp")
     val candidateUrls = buildMirrorUrls(
       fileName = cleanName,
-      requestedUrl = urlString,
       expectedCompressedBytes = expectedCompressedBytes,
       stickyBaseUrl = preferredMirrorBase.get()
     )
@@ -357,6 +367,7 @@ class ModelManager(context: Context) {
             cleanName = cleanName,
             urlString = attemptUrl,
             expectedCompressedBytes = expectedCompressedBytes,
+            expectedSha256 = expectedSha256,
             tmpFile = tmpFile,
             targetFile = targetFile,
             cancelFlag = cancelFlag,
@@ -386,6 +397,7 @@ class ModelManager(context: Context) {
     cleanName: String,
     urlString: String,
     expectedCompressedBytes: Long,
+    expectedSha256: String,
     tmpFile: File,
     targetFile: File,
     cancelFlag: AtomicBoolean,
@@ -415,8 +427,10 @@ class ModelManager(context: Context) {
 
       val decodedStream: InputStream = openMaybeGzip(countingStream)
 
+      val digest = MessageDigest.getInstance("SHA-256")
       decodedStream.use { input ->
-        FileOutputStream(tmpFile).use { out ->
+        FileOutputStream(tmpFile).use { file ->
+          val out = DigestOutputStream(file, digest)
           val buf = ByteArray(64 * 1024)
           while (true) {
             if (cancelFlag.get()) {
@@ -427,19 +441,20 @@ class ModelManager(context: Context) {
             out.write(buf, 0, n)
           }
           out.flush()
-          out.fd.sync()
+          file.fd.sync()
         }
       }
 
-      if (tmpFile.length() < 10_000L) {
-        throw IllegalStateException("Downloaded file $cleanName is unexpectedly small (${tmpFile.length()} bytes)")
+      val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
+      if (sha256 != expectedSha256) {
+        throw IllegalStateException("Downloaded file $cleanName is damaged or not the expected version")
       }
 
-      if (targetFile.exists()) targetFile.delete()
       if (!tmpFile.renameTo(targetFile)) {
         throw IllegalStateException("Failed to finalize model file $cleanName")
       }
 
+      checksums.edit().putString(cleanName, sha256).apply()
       val finalSize = targetFile.length()
       onProgress(contentLength.coerceAtLeast(finalSize), contentLength.coerceAtLeast(finalSize), 1.0)
       return InstalledModelInfo(cleanName, finalSize, targetFile.absolutePath)
@@ -461,6 +476,7 @@ class ModelManager(context: Context) {
     val file = getModelFile(cleanName)
     val tmp = File(getModelsDir(), "$cleanName.tmp")
     tmp.delete()
+    checksums.edit().remove(cleanName).apply()
     return if (file.exists()) file.delete() else false
   }
 
@@ -555,16 +571,17 @@ class ModelManager(context: Context) {
     const val VAD_FILE = "silero_vad.onnx"
     const val PARA_FILE = "tinypar.tpar"
     const val LID_FILE = "tinylid.bin"
-    const val DEFAULT_PACK_FILE = "en-ru-uk.tzf"
 
-    const val GITHUB_RAW_BASE_URL = "https://raw.githubusercontent.com/dkaraush/tinyasr/main/models/"
-    const val HF_BASE_URL = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/"
-    const val JSDELIVR_BASE_URL = "https://cdn.jsdelivr.net/gh/dkaraush/tinyasr@main/models/"
+    const val GITHUB_RAW_BASE_URL =
+      "https://raw.githubusercontent.com/dkaraush/tinyasr/${ModelFiles.GITHUB_COMMIT}/models/"
+    const val HF_BASE_URL =
+      "https://huggingface.co/TelegramMessenger/TinyASR/resolve/${ModelFiles.HUGGING_FACE_COMMIT}/models/"
+    const val JSDELIVR_BASE_URL =
+      "https://cdn.jsdelivr.net/gh/dkaraush/tinyasr@${ModelFiles.GITHUB_COMMIT}/models/"
     private const val JSDELIVR_MAX_BYTES = 18_000_000L
 
     fun buildMirrorUrls(
       fileName: String,
-      requestedUrl: String? = null,
       expectedCompressedBytes: Long = 0L,
       stickyBaseUrl: String? = null
     ): List<String> {
@@ -581,15 +598,10 @@ class ModelManager(context: Context) {
       // 2. Primary: GitHub Raw (direct 200 OK on Fastly CDN, zero redirects)
       ordered.add(GITHUB_RAW_BASE_URL + gzName)
 
-      // 3. Caller-requested URL if distinct
-      if (!requestedUrl.isNullOrBlank()) {
-        ordered.add(requestedUrl)
-      }
-
-      // 4. Official Telegram Hugging Face mirror
+      // 3. Official Telegram Hugging Face mirror
       ordered.add(HF_BASE_URL + gzName)
 
-      // 5. jsDelivr global CDN fallback for core models under 18 MB (VAD, TinyPar, TinyLID)
+      // 4. jsDelivr global CDN fallback for core models under 18 MB (VAD, TinyPar, TinyLID)
       if (expectedCompressedBytes in 1..JSDELIVR_MAX_BYTES ||
         gzName == "$VAD_FILE.gz" ||
         gzName == "$PARA_FILE.gz" ||

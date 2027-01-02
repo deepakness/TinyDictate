@@ -83,7 +83,7 @@ setting to change that. Use the globe key instead. For keyboards that do allow i
 
 No. Android shows that message for every keyboard you add. TinyDictate reads the text just before the
 cursor to get spaces and undo right, and does nothing else with it. Its only network requests are
-model downloads from GitHub, Hugging Face and jsDelivr. See
+model downloads from GitHub, Hugging Face and jsDelivr, and the update check when you tap it. See
 [`DictationEditor.kt`](modules/tinyasr-native/android/src/main/java/expo/modules/tinyasr/ime/DictationEditor.kt)
 and
 [`ModelManager.kt`](modules/tinyasr-native/android/src/main/java/expo/modules/tinyasr/engine/ModelManager.kt).

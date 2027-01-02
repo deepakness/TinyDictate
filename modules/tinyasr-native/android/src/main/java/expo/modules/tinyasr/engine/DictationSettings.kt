@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 
 data class DictationSettings(
-  val activePackFile: String = "en-ru-uk.tzf",
+  val activePackFile: String = "en.tzf",
   val activeLanguage: String = "auto",
   val activeEngine: String = ENGINE_TINYASR,
   val fileEngine: String = ENGINE_AUTO,
@@ -82,7 +82,7 @@ data class DictationSettings(
     fun load(context: Context): DictationSettings {
       val p = prefs(context)
       return DictationSettings(
-        activePackFile = p.getString(KEY_ACTIVE_PACK, "en-ru-uk.tzf") ?: "en-ru-uk.tzf",
+        activePackFile = p.getString(KEY_ACTIVE_PACK, "en.tzf") ?: "en.tzf",
         activeLanguage = p.getString(KEY_ACTIVE_LANG, LANG_AUTO) ?: LANG_AUTO,
         activeEngine = p.getString(KEY_ACTIVE_ENGINE, ENGINE_TINYASR) ?: ENGINE_TINYASR,
         fileEngine = p.getString(KEY_FILE_ENGINE, ENGINE_AUTO) ?: ENGINE_AUTO,
