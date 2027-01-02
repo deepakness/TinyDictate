@@ -60,6 +60,7 @@ internal class VoiceKeyboardView(
     fun onPickKeyboard()
     fun onCancel()
     fun onBackspace()
+    fun onSelectWords(count: Int)
     fun onEnter()
     fun onKeyFeedback(view: View)
   }
@@ -170,7 +171,7 @@ internal class VoiceKeyboardView(
       tap { actions.onUndo() }
     }
     backspaceKey = iconKey(icon(R.drawable.td_backspace, theme.text), R.string.td_cd_backspace).apply {
-      repeatWhileHeld { actions.onBackspace() }
+      repeatWhileHeld(onSwipe = actions::onSelectWords) { actions.onBackspace() }
     }
     enterKey = iconKey(enterIcon, R.string.td_cd_enter).apply { tap { actions.onEnter() } }
     micKey = iconKey(micIcon, R.string.td_cd_start, theme.accent, size = 24).apply {
@@ -428,10 +429,16 @@ internal class VoiceKeyboardView(
     }
   }
 
-  /** One action per tap (also from TalkBack), repeating while the key is held down. */
+  /**
+   * One action per tap (also from TalkBack), repeating while the key is held down. Swiping left
+   * reports the number of steps to [onSwipe], and lifting the finger there runs the action once.
+   */
   @SuppressLint("ClickableViewAccessibility")
-  private fun View.repeatWhileHeld(action: () -> Unit) {
+  private fun View.repeatWhileHeld(onSwipe: (Int) -> Unit, action: () -> Unit) {
     var repeated = false
+    var swiped = false
+    var steps = 0
+    var downX = 0f
     val repeat = object : Runnable {
       override fun run() {
         repeated = true
@@ -440,7 +447,7 @@ internal class VoiceKeyboardView(
       }
     }
     setOnClickListener {
-      if (!repeated) {
+      if (!repeated && !swiped) {
         actions.onKeyFeedback(it)
         action()
       }
@@ -449,9 +456,27 @@ internal class VoiceKeyboardView(
       when (event.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
           repeated = false
+          swiped = false
+          steps = 0
+          downX = event.x
           postDelayed(repeat, ViewConfiguration.getLongPressTimeout().toLong())
         }
-        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> removeCallbacks(repeat)
+        MotionEvent.ACTION_MOVE -> {
+          val next = ((downX - event.x) / dp(SWIPE_STEP)).toInt().coerceAtLeast(0)
+          if (!repeated && next != steps) {
+            removeCallbacks(repeat)
+            swiped = true
+            steps = next
+            actions.onKeyFeedback(this)
+            onSwipe(next)
+          }
+        }
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+          removeCallbacks(repeat)
+          if (steps > 0) {
+            if (event.actionMasked == MotionEvent.ACTION_UP) action() else onSwipe(0)
+          }
+        }
       }
       false
     }
@@ -475,6 +500,7 @@ internal class VoiceKeyboardView(
       WindowInsetsCompat.Type.captionBar() or
       WindowInsetsCompat.Type.displayCutout()
     const val REPEAT_INTERVAL_MS = 55L
+    const val SWIPE_STEP = 24
   }
 }
 

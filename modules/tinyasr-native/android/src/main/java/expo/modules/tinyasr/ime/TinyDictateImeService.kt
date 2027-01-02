@@ -129,6 +129,10 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
     sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
   }
 
+  override fun onSelectWords(count: Int) {
+    currentInputConnection?.selectLastWords(count)
+  }
+
   override fun onEnter() {
     forgetDictation()
     if (!sendDefaultEditorAction(true)) {
