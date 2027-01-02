@@ -155,6 +155,9 @@ class TinyAsrEngine private constructor(context: Context) {
 
   /** Bounded audio buffer of the current / most recently finished utterance for one-tap re-transcribe. */
   private val currentUtteranceAudio = FloatRingBuffer(RETRANSCRIBE_MAX_SAMPLES)
+
+  /** Older audio was dropped, so the buffer no longer covers the whole dictation. */
+  private var utteranceAudioTruncated = false
   @Volatile
   private var lastFinalizedAudio: FloatArray? = null
 
@@ -411,6 +414,7 @@ class TinyAsrEngine private constructor(context: Context) {
       activeListener = listener
       assembler.reset()
       currentUtteranceAudio.clear()
+      utteranceAudioTruncated = false
       speechSeenInSession = false
       sessionSamples = 0L
       lastPartialText = ""
@@ -1037,6 +1041,7 @@ class TinyAsrEngine private constructor(context: Context) {
 
   private fun pushChunkToTinySessionLocked(chunk: AudioChunk, allowAutoStop: Boolean) {
     currentUtteranceAudio.push(chunk.pcm)
+    if (currentUtteranceAudio.size > RETRANSCRIBE_MAX_SAMPLES) utteranceAudioTruncated = true
     currentUtteranceAudio.trimToLast(RETRANSCRIBE_MAX_SAMPLES)
 
     val heardWords = pushToSessionLocked(chunk.pcm)
@@ -1231,10 +1236,13 @@ class TinyAsrEngine private constructor(context: Context) {
     } finally {
       audioQueue.clear()
       val finalText = assembler.getFullText()
-      if (notifyFinish && speechSeenInSession && currentUtteranceAudio.size >= 3_200) {
-        lastFinalizedAudio = currentUtteranceAudio.toFloatArray()
-      } else if (!notifyFinish) {
-        lastFinalizedAudio = null
+      // Re-transcribing replaces the whole dictation, so only offer it when all of its audio is here.
+      lastFinalizedAudio = if (notifyFinish && speechSeenInSession && !utteranceAudioTruncated &&
+        currentUtteranceAudio.size >= 3_200
+      ) {
+        currentUtteranceAudio.toFloatArray()
+      } else {
+        null
       }
       currentUtteranceAudio.clear()
       if (notifyFinish) {

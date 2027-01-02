@@ -254,7 +254,8 @@ class TinyDictateImeService : InputMethodService(), VoiceKeyboardView.Actions {
     refreshLanguage()
     setPhase(Phase.PREPARING)
     val contextText = try {
-      currentInputConnection?.getTextBeforeCursor(240, 0)?.toString()
+      if (isPasswordField(currentInputEditorInfo)) null
+      else currentInputConnection?.getTextBeforeCursor(240, 0)?.toString()
     } catch (_: Throwable) {
       null
     }

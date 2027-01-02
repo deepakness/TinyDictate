@@ -46,6 +46,9 @@ class TranscriptAssembler {
   /** Normalized text of the last frozen word right before a switch, to avoid boundary duplicates. */
   private var boundaryDedupWord: String? = null
 
+  /** The new session's first words are final, so only a full rewrite can bring the duplicate back. */
+  private var boundaryCommitted = false
+
   fun reset() {
     frozenCommittedWords.clear()
     committedWords.clear()
@@ -53,6 +56,7 @@ class TranscriptAssembler {
     tailWords = emptyList()
     sessionStart = 0.0
     boundaryDedupWord = null
+    boundaryCommitted = false
   }
 
   /** End timestamp in seconds of the latest recognized word, or -1.0 if none yet. */
@@ -79,6 +83,7 @@ class TranscriptAssembler {
     sessionStart = atSeconds
     boundaryDedupWord = frozenCommittedWords.lastOrNull()?.text?.let(::normalizeBoundaryWord)
       ?.takeIf { it.length >= 2 }
+    boundaryCommitted = false
 
     val after = getFullText()
     return TranscriptDelta(
@@ -111,16 +116,18 @@ class TranscriptAssembler {
     committedWords.isNotEmpty() || frozenCommittedWords.isNotEmpty()
 
   /** Drops a single duplicated word immediately across a mid-dictation language-switch boundary. */
-  private fun dedupBoundaryLeading(words: List<AsrWord>, consume: Boolean): List<AsrWord> {
+  private fun dedupBoundaryLeading(words: List<AsrWord>): List<AsrWord> {
     val target = boundaryDedupWord ?: return words
     if (words.isEmpty()) return words
     val firstNorm = normalizeBoundaryWord(words.first().text)
-    if (consume) boundaryDedupWord = null
     return if (firstNorm == target) words.drop(1) else words
   }
 
   private fun normalizeBoundaryWord(text: String): String =
-    text.lowercase().filter { it.isLetterOrDigit() }
+    text.lowercase().filter {
+      // Vowel signs are marks, not letters: without them "मेरी" and "मेरा" would be the same word.
+      it.isLetterOrDigit() || it.category in COMBINING_MARKS
+    }
 
   /** Updates a live composing partial from an external recognizer (e.g. Sherpa simulated streaming). */
   fun setExternalPartialText(rawText: String): TranscriptDelta {
@@ -205,7 +212,8 @@ class TranscriptAssembler {
     for (event in events) {
       when (event) {
         is AsrEvent.Commit -> {
-          val words = dedupBoundaryLeading(event.words, consume = true)
+          val words = if (boundaryCommitted) event.words else dedupBoundaryLeading(event.words)
+          if (event.words.isNotEmpty()) boundaryCommitted = true
           if (words.isNotEmpty()) {
             val hadPrior = hasCommittedWords()
             val prevEndsWithNewline = lastCommittedWord()?.text?.endsWith("\n") == true
@@ -222,7 +230,9 @@ class TranscriptAssembler {
         }
 
         is AsrEvent.Replace -> {
-          val words = dedupBoundaryLeading(event.words, consume = true)
+          // Repeats the whole session from its first word, so the duplicate is in here again.
+          val words = dedupBoundaryLeading(event.words)
+          if (event.words.isNotEmpty()) boundaryCommitted = true
           committedWords.clear()
           committedWords.addAll(shifted(words))
           openWords = emptyList()
@@ -232,8 +242,9 @@ class TranscriptAssembler {
         }
 
         is AsrEvent.Partial -> {
-          val dedupOpen = dedupBoundaryLeading(event.open, consume = false)
-          val dedupTail = if (dedupOpen.isEmpty()) dedupBoundaryLeading(event.tail, consume = false) else event.tail
+          val dedupOpen = if (boundaryCommitted) event.open else dedupBoundaryLeading(event.open)
+          val dedupTail =
+            if (boundaryCommitted || event.open.isNotEmpty()) event.tail else dedupBoundaryLeading(event.tail)
           openWords = shifted(dedupOpen)
           tailWords = shifted(dedupTail)
         }
@@ -271,6 +282,8 @@ class TranscriptAssembler {
 
   companion object {
     private const val CUT_TOLERANCE_SECONDS = 0.05
+    private val COMBINING_MARKS =
+      setOf(CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK)
 
     fun isNewlineToken(text: String): Boolean = text == "\n" || text == "\n\n"
 

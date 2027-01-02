@@ -192,6 +192,26 @@ class TranscriptAssemblerTest {
   }
 
   @Test
+  fun boundaryDuplicateStaysOutWhenTheFinalPassRewritesTheSession() {
+    val assembler = TranscriptAssembler()
+    assembler.applyEventsJson("""[{"type":"commit","words":[{"text":"Good","start":0.0,"end":0.3},{"text":"morning","start":0.3,"end":0.7}]}]""")
+    assembler.continueFrom(0.8)
+    val words = """[{"text":"morning,","start":0.0,"end":0.2},{"text":"amigos.","start":0.3,"end":0.6}]"""
+    assembler.applyEventsJson("""[{"type":"commit","words":$words}]""")
+    val rewritten = assembler.applyEventsJson("""[{"type":"replace","words":$words}]""")
+    assertEquals("Good morning amigos.", rewritten.replacedAllCommittedText)
+  }
+
+  @Test
+  fun wordsThatDifferOnlyInVowelSignsAreNotDuplicates() {
+    val assembler = TranscriptAssembler()
+    assembler.applyEventsJson("""[{"type":"commit","words":[{"text":"मेरी","start":0.0,"end":0.4}]}]""")
+    assembler.continueFrom(0.5)
+    val next = assembler.applyEventsJson("""[{"type":"commit","words":[{"text":"मेरा","start":0.1,"end":0.4}]}]""")
+    assertEquals("मेरी मेरा", next.fullText)
+  }
+
+  @Test
   fun externalPartialAndCommitSupportSherpaSimulatedStreaming() {
     val assembler = TranscriptAssembler()
     val p1 = assembler.setExternalPartialText("Hello")

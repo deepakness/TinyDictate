@@ -17,8 +17,9 @@ data. There is no account, no advertising and no analytics.
   app that asked. What those apps do with it is covered by their own privacy policies. Notes you
   dictate inside TinyDictate are kept in memory until you clear them or close the app. If you tap
   Copy or Share, they go where you send them.
-- **Text around the cursor.** To get spaces and undo right, the voice keyboard reads the text just
-  before the cursor in the field you are dictating into. It is not saved or sent anywhere.
+- **Text around the cursor.** To get spaces and undo right, and to recognize names and the language
+  you are writing in, the voice keyboard reads the text just before the cursor in the field you are
+  dictating into. It is not saved or sent anywhere.
 - **Your settings.** Your languages and preferences are stored in the app's private storage.
 
 ## When TinyDictate uses the internet
