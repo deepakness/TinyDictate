@@ -62,7 +62,7 @@ several years.
 1. Tap a text field in any app.
 2. Tap the globe or keyboard key at the bottom of the screen and pick **TinyDictate Voice**. In
    Gboard you can also hold the space bar.
-3. Speak. It stops by itself after about 5 seconds of silence, or when you tap the button.
+3. Speak. It stops by itself after about 10 seconds of silence, or when you tap the button.
 
 When you are done, the key at the bottom left takes you back to your usual keyboard. To return
 automatically after each dictation, turn on **Switch back when done** in Settings.
@@ -83,7 +83,7 @@ setting to change that. Use the globe key instead. For keyboards that do allow i
 
 No. Android shows that message for every keyboard you add. TinyDictate reads the text just before the
 cursor to get spaces and undo right, and does nothing else with it. Its only network requests are
-model downloads from GitHub, Hugging Face and jsDelivr. See
+model downloads from GitHub, Hugging Face and jsDelivr, and the update check when you tap it. See
 [`DictationEditor.kt`](modules/tinyasr-native/android/src/main/java/expo/modules/tinyasr/ime/DictationEditor.kt)
 and
 [`ModelManager.kt`](modules/tinyasr-native/android/src/main/java/expo/modules/tinyasr/engine/ModelManager.kt).

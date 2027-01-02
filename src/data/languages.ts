@@ -12,11 +12,12 @@ export interface Language {
   nativeName?: string;
   packFile: string;
   packBytes: number;
+  /** Key of the same language in a better model. */
+  replacedBy?: string;
 }
 
 export interface DownloadItem {
   file: string;
-  gzFile: string;
   bytes: number;
 }
 
@@ -42,11 +43,11 @@ const NATIVE_NAMES: Record<string, string> = {
 
 /** Shown first, before the alphabetical rest. */
 const POPULAR_KEYS = [
-  'en-ru-uk.tzf:en', 'hi-mr-ur.tzf:hi', 'en-es-it-pt.tzf:es', 'fr-de.tzf:fr', 'fr-de.tzf:de',
+  'en.tzf:en', 'hi-mr-ur.tzf:hi', 'en-es-it-pt.tzf:es', 'fr-de.tzf:fr', 'fr-de.tzf:de',
   'ar.tzf:ar', 'en-es-it-pt.tzf:pt', 'zh.tzf:zh-Hans', 'ja.tzf:ja', 'en-ru-uk.tzf:ru',
 ];
 
-export const ALL_LANGUAGES: Language[] = MODEL_PACKS.flatMap((pack) =>
+const EVERY_LANGUAGE: Language[] = MODEL_PACKS.flatMap((pack) =>
   pack.languages.map((lang) => ({
     key: `${pack.file}:${lang.code}`,
     code: lang.code,
@@ -54,10 +55,14 @@ export const ALL_LANGUAGES: Language[] = MODEL_PACKS.flatMap((pack) =>
     nativeName: NATIVE_NAMES[lang.code],
     packFile: pack.file,
     packBytes: pack.compressedBytes,
+    replacedBy: lang.replacedBy && `${lang.replacedBy}:${lang.code}`,
   }))
 ).sort((a, b) => a.label.localeCompare(b.label));
 
-const BY_KEY = new Map(ALL_LANGUAGES.map((l) => [l.key.toLowerCase(), l]));
+/** The languages to choose from, each in its best model. */
+export const ALL_LANGUAGES = EVERY_LANGUAGE.filter((l) => !l.replacedBy);
+
+const BY_KEY = new Map(EVERY_LANGUAGE.map((l) => [l.key.toLowerCase(), l]));
 
 export const POPULAR_LANGUAGES: Language[] = POPULAR_KEYS.map(
   (key) => BY_KEY.get(key.toLowerCase())!
@@ -92,7 +97,7 @@ export function searchLanguages(query: string): Language[] {
 
 /**
  * The user's languages. Must match `ModelCatalogNative.resolveAutoCandidates`: an installed pack
- * with no chosen language counts as its first language. Chosen languages whose pack is not on the
+ * with no chosen language counts as its first language, unless another pack has that one. Chosen languages whose pack is not on the
  * device yet are included too, so the UI can show them downloading.
  */
 export function resolveUserLanguages(installedFiles: string[], preferred: string[]): Language[] {
@@ -106,7 +111,8 @@ export function resolveUserLanguages(installedFiles: string[], preferred: string
   preferred.forEach((key) => add(findLanguage(key)));
   for (const pack of MODEL_PACKS) {
     if (installedFiles.includes(pack.file) && !covered.has(pack.file)) {
-      add(findLanguage(`${pack.file}:${pack.languages[0].code}`));
+      const { code } = pack.languages[0];
+      if (!result.some((l) => l.code === code)) add(findLanguage(`${pack.file}:${code}`));
     }
   }
   return result;
@@ -136,7 +142,41 @@ export function missingDownloads(languageKeys: string[], installedFiles: string[
   const packs = new Set(languageKeys.map((key) => findLanguage(key)?.packFile));
   return [...CORE_ASSETS, ...MODEL_PACKS.filter((p) => packs.has(p.file))]
     .filter((asset) => !installedFiles.includes(asset.file))
-    .map((asset) => ({ file: asset.file, gzFile: asset.gzFile, bytes: asset.compressedBytes }));
+    .map(toDownload);
+}
+
+const toDownload = (asset: { file: string; compressedBytes: number }): DownloadItem => ({
+  file: asset.file,
+  bytes: asset.compressedBytes,
+});
+
+/** The same languages, each in its best model. */
+export function upgradeLanguages(languages: Language[]): Language[] {
+  return [...new Set(languages.map((l) => (l.replacedBy && findLanguage(l.replacedBy)) || l))];
+}
+
+/** Better models for languages the user has: replacements first, then new versions of the same file. */
+export function availableUpdates(
+  languages: Language[],
+  installedFiles: string[],
+  outdatedFiles: string[]
+): DownloadItem[] {
+  const replaced = languages.filter((l) => l.replacedBy && installedFiles.includes(l.packFile));
+  const packs = new Set(upgradeLanguages(replaced).map((l) => l.packFile));
+  const wanted = (p: { file: string }) => packs.has(p.file) && !installedFiles.includes(p.file);
+  // A model that is about to be replaced is not worth updating.
+  const kept = new Set(upgradeLanguages(languages).map((l) => l.packFile));
+  const outdated = [
+    ...CORE_ASSETS.filter((a) => outdatedFiles.includes(a.file)),
+    ...MODEL_PACKS.filter((p) => outdatedFiles.includes(p.file) && kept.has(p.file)),
+  ];
+  return [...MODEL_PACKS.filter(wanted), ...outdated].map(toDownload);
+}
+
+/** Leaves out languages the user already has, in this model or an older one. */
+export function notYetChosen(list: Language[], chosen: Language[]): Language[] {
+  const mine = new Set(chosen.flatMap((l) => [l.key, l.replacedBy]));
+  return list.filter((l) => !mine.has(l.key));
 }
 
 /** What adding this language would download, given the files that are covered already. */

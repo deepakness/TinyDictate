@@ -21,6 +21,9 @@ object TinyAsrNative {
     }
   }
 
+  /** Lets TinyASR choose how strongly the context words are preferred. */
+  const val DEFAULT_CONTEXT_SCORE = 0f
+
   fun isLoaded(): Boolean = loaded
   fun getLoadError(): String? = loadError?.message
 

@@ -1,16 +1,13 @@
-export const GITHUB_MODELS_BASE_URL =
-  'https://raw.githubusercontent.com/dkaraush/tinyasr/main/models/';
-
 export interface LanguageOption {
   code: string;
   label: string;
+  /** Pack with a better model for this language. People who have this one are offered that one. */
+  replacedBy?: string;
 }
 
 export interface ModelPackInfo {
   /** Uncompressed filename stored on disk, e.g. "en-ru-uk.tzf" */
   file: string;
-  /** Compressed filename hosted on Hugging Face, e.g. "en-ru-uk.tzf.gz" */
-  gzFile: string;
   name: string;
   region: 'Popular' | 'South Asia' | 'Europe' | 'East & SE Asia' | 'Middle East & Africa' | 'Central Asia';
   compressedBytes: number;
@@ -19,7 +16,6 @@ export interface ModelPackInfo {
 
 export interface CoreAssetInfo {
   file: string;
-  gzFile: string;
   name: string;
   description: string;
   compressedBytes: number;
@@ -28,7 +24,6 @@ export interface CoreAssetInfo {
 
 export const LID_ASSET: CoreAssetInfo = {
   file: 'tinylid.bin',
-  gzFile: 'tinylid.bin.gz',
   name: 'TinyLID Auto-Detect',
   description: 'Automatic spoken language detection across your installed packs',
   compressedBytes: 3877996,
@@ -38,7 +33,6 @@ export const LID_ASSET: CoreAssetInfo = {
 export const CORE_ASSETS: CoreAssetInfo[] = [
   {
     file: 'silero_vad.onnx',
-    gzFile: 'silero_vad.onnx.gz',
     name: 'Silero VAD',
     description: 'Voice activity & end-of-turn detection (required)',
     compressedBytes: 1936861,
@@ -46,7 +40,6 @@ export const CORE_ASSETS: CoreAssetInfo[] = [
   },
   {
     file: 'tinypar.tpar',
-    gzFile: 'tinypar.tpar.gz',
     name: 'TinyPar Paragraph Splitter',
     description: 'Automatic paragraph formatting for long dictations (>300 chars)',
     compressedBytes: 714826,
@@ -57,20 +50,25 @@ export const CORE_ASSETS: CoreAssetInfo[] = [
 
 export const MODEL_PACKS: ModelPackInfo[] = [
   {
+    file: 'en.tzf',
+    name: 'English',
+    region: 'Popular',
+    compressedBytes: 35370459,
+    languages: [{ code: 'en', label: 'English' }],
+  },
+  {
     file: 'en-ru-uk.tzf',
-    gzFile: 'en-ru-uk.tzf.gz',
     name: 'English, Russian, Ukrainian',
     region: 'Popular',
     compressedBytes: 33400935,
     languages: [
-      { code: 'en', label: 'English' },
+      { code: 'en', label: 'English', replacedBy: 'en.tzf' },
       { code: 'ru', label: 'Russian' },
       { code: 'uk', label: 'Ukrainian' },
     ],
   },
   {
     file: 'hi-mr-ur.tzf',
-    gzFile: 'hi-mr-ur.tzf.gz',
     name: 'Hindi, Marathi, Urdu',
     region: 'South Asia',
     compressedBytes: 31845599,
@@ -82,7 +80,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'en-es-it-pt.tzf',
-    gzFile: 'en-es-it-pt.tzf.gz',
     name: 'Spanish, Italian, Portuguese',
     region: 'Popular',
     compressedBytes: 32201841,
@@ -94,7 +91,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'fr-de.tzf',
-    gzFile: 'fr-de.tzf.gz',
     name: 'French, German',
     region: 'Popular',
     compressedBytes: 32274593,
@@ -105,7 +101,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'ta-te-kn-ml.tzf',
-    gzFile: 'ta-te-kn-ml.tzf.gz',
     name: 'Tamil, Telugu, Kannada, Malayalam',
     region: 'South Asia',
     compressedBytes: 38749394,
@@ -118,7 +113,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'gu-bn-pa-si-or-as.tzf',
-    gzFile: 'gu-bn-pa-si-or-as.tzf.gz',
     name: 'Gujarati, Bengali, Punjabi, Sinhala, Odia, Assamese',
     region: 'South Asia',
     compressedBytes: 38290793,
@@ -133,7 +127,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'bn.tzf',
-    gzFile: 'bn.tzf.gz',
     name: 'Bengali (Dedicated)',
     region: 'South Asia',
     compressedBytes: 35834382,
@@ -141,7 +134,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'zh.tzf',
-    gzFile: 'zh.tzf.gz',
     name: 'Chinese (Simplified, Traditional)',
     region: 'East & SE Asia',
     compressedBytes: 37248441,
@@ -152,7 +144,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'ja.tzf',
-    gzFile: 'ja.tzf.gz',
     name: 'Japanese',
     region: 'East & SE Asia',
     compressedBytes: 38764152,
@@ -164,7 +155,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'ko.tzf',
-    gzFile: 'ko.tzf.gz',
     name: 'Korean',
     region: 'East & SE Asia',
     compressedBytes: 37771646,
@@ -172,7 +162,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'ar.tzf',
-    gzFile: 'ar.tzf.gz',
     name: 'Arabic (Standard + Dialects)',
     region: 'Middle East & Africa',
     compressedBytes: 31288207,
@@ -186,7 +175,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'id-ms.tzf',
-    gzFile: 'id-ms.tzf.gz',
     name: 'Indonesian, Malay',
     region: 'East & SE Asia',
     compressedBytes: 31307751,
@@ -197,7 +185,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'vi.tzf',
-    gzFile: 'vi.tzf.gz',
     name: 'Vietnamese',
     region: 'East & SE Asia',
     compressedBytes: 36794081,
@@ -205,7 +192,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'th-lo.tzf',
-    gzFile: 'th-lo.tzf.gz',
     name: 'Thai, Lao',
     region: 'East & SE Asia',
     compressedBytes: 36804890,
@@ -216,7 +202,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'yue.tzf',
-    gzFile: 'yue.tzf.gz',
     name: 'Cantonese',
     region: 'East & SE Asia',
     compressedBytes: 39728127,
@@ -224,7 +209,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'my.tzf',
-    gzFile: 'my.tzf.gz',
     name: 'Burmese',
     region: 'East & SE Asia',
     compressedBytes: 35838550,
@@ -232,7 +216,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'en-km.tzf',
-    gzFile: 'en-km.tzf.gz',
     name: 'Khmer',
     region: 'East & SE Asia',
     compressedBytes: 30127841,
@@ -240,7 +223,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'tr-az.tzf',
-    gzFile: 'tr-az.tzf.gz',
     name: 'Turkish, Azerbaijani',
     region: 'Middle East & Africa',
     compressedBytes: 31313514,
@@ -251,7 +233,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'fa.tzf',
-    gzFile: 'fa.tzf.gz',
     name: 'Persian',
     region: 'Middle East & Africa',
     compressedBytes: 35815700,
@@ -259,7 +240,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'he.tzf',
-    gzFile: 'he.tzf.gz',
     name: 'Hebrew',
     region: 'Middle East & Africa',
     compressedBytes: 37799563,
@@ -267,7 +247,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'ku.tzf',
-    gzFile: 'ku.tzf.gz',
     name: 'Kurdish (Kurmanji, Sorani)',
     region: 'Middle East & Africa',
     compressedBytes: 36787172,
@@ -278,7 +257,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'am.tzf',
-    gzFile: 'am.tzf.gz',
     name: 'Amharic',
     region: 'Middle East & Africa',
     compressedBytes: 36730123,
@@ -286,7 +264,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'pl-cs-sk.tzf',
-    gzFile: 'pl-cs-sk.tzf.gz',
     name: 'Polish, Czech, Slovak',
     region: 'Europe',
     compressedBytes: 31813790,
@@ -298,7 +275,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'nl-sv-no-da-is-af.tzf',
-    gzFile: 'nl-sv-no-da-is-af.tzf.gz',
     name: 'Dutch, Swedish, Norwegian, Danish, Icelandic, Afrikaans',
     region: 'Europe',
     compressedBytes: 38278216,
@@ -314,7 +290,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'bg-sr-hr-bs-sl-mk.tzf',
-    gzFile: 'bg-sr-hr-bs-sl-mk.tzf.gz',
     name: 'Bulgarian, Serbian, Croatian, Bosnian, Slovenian, Macedonian',
     region: 'Europe',
     compressedBytes: 36792926,
@@ -330,7 +305,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'hu-fi-et.tzf',
-    gzFile: 'hu-fi-et.tzf.gz',
     name: 'Hungarian, Finnish, Estonian',
     region: 'Europe',
     compressedBytes: 37774766,
@@ -342,7 +316,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'ro-sq.tzf',
-    gzFile: 'ro-sq.tzf.gz',
     name: 'Romanian, Albanian',
     region: 'Europe',
     compressedBytes: 36809390,
@@ -353,7 +326,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'el.tzf',
-    gzFile: 'el.tzf.gz',
     name: 'Greek',
     region: 'Europe',
     compressedBytes: 35845004,
@@ -361,7 +333,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'lt-lv.tzf',
-    gzFile: 'lt-lv.tzf.gz',
     name: 'Lithuanian, Latvian',
     region: 'Europe',
     compressedBytes: 36807639,
@@ -372,7 +343,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'be.tzf',
-    gzFile: 'be.tzf.gz',
     name: 'Belarusian',
     region: 'Europe',
     compressedBytes: 36771925,
@@ -380,7 +350,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'ka-hy.tzf',
-    gzFile: 'ka-hy.tzf.gz',
     name: 'Georgian, Armenian',
     region: 'Central Asia',
     compressedBytes: 36813389,
@@ -391,7 +360,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'uz.tzf',
-    gzFile: 'uz.tzf.gz',
     name: 'Uzbek',
     region: 'Central Asia',
     compressedBytes: 34192850,
@@ -403,7 +371,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'kk-ky.tzf',
-    gzFile: 'kk-ky.tzf.gz',
     name: 'Kazakh, Kyrgyz',
     region: 'Central Asia',
     compressedBytes: 37766871,
@@ -414,7 +381,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'tt-ba.tzf',
-    gzFile: 'tt-ba.tzf.gz',
     name: 'Tatar, Bashkir',
     region: 'Central Asia',
     compressedBytes: 37754690,
@@ -425,7 +391,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'mn.tzf',
-    gzFile: 'mn.tzf.gz',
     name: 'Mongolian',
     region: 'Central Asia',
     compressedBytes: 36715471,
@@ -433,7 +398,6 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'tg.tzf',
-    gzFile: 'tg.tzf.gz',
     name: 'Tajik',
     region: 'Central Asia',
     compressedBytes: 36742404,
@@ -441,17 +405,12 @@ export const MODEL_PACKS: ModelPackInfo[] = [
   },
   {
     file: 'tk.tzf',
-    gzFile: 'tk.tzf.gz',
     name: 'Turkmen',
     region: 'Central Asia',
     compressedBytes: 36778359,
     languages: [{ code: 'tk', label: 'Turkmen' }],
   },
 ];
-
-export function getDownloadUrl(gzFile: string): string {
-  return `${GITHUB_MODELS_BASE_URL}${gzFile}`;
-}
 
 export function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 B';

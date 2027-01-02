@@ -87,6 +87,10 @@ internal class LiveLanguageTracker private constructor(
   private var farVotes = 0
   private var farSince = 0
 
+  /** Hindi instead of the current language, or English instead of Hindi, in every check since [sentenceSince]. */
+  private var sentence: LanguageChoice? = null
+  private var sentenceSince = 0
+
   /** Sequential CUSUM log-likelihood scores and onset chunks per rival candidate code. */
   private val cusumScores = HashMap<String, Float>()
   private val cusumStarts = HashMap<String, Int>()
@@ -121,7 +125,7 @@ internal class LiveLanguageTracker private constructor(
     val chunk = Chunk(nextIndex++, nextSample, pcm, rmsLevel)
     nextSample += pcm.size
     recent.addLast(chunk)
-    if (recent.size > KEEP_CHUNKS) recent.removeFirst()
+    if (recent.size > SENTENCE_KEEP_CHUNKS) recent.removeFirst()
 
     if (lastWordEndSample > 0L) {
       val endChunk = (lastWordEndSample / pcm.size.coerceAtLeast(1)).toInt()
@@ -129,7 +133,7 @@ internal class LiveLanguageTracker private constructor(
     }
 
     // Relative to the speaker's own level, so quiet microphones work too.
-    val loudest = recent.maxOf { it.level }
+    val loudest = recent.takeLast(KEEP_CHUNKS).maxOf { it.level }
     if (chunk.level > maxOf(SpeechGate.MIN_LEVEL, SpeechGate.LOUD_SHARE * loudest)) {
       if (quietChunks >= NEW_UTTERANCE_QUIET_CHUNKS) {
         utteranceStart = maxOf(0, chunk.index - 2)
@@ -179,6 +183,7 @@ internal class LiveLanguageTracker private constructor(
     rivalVotes = 0
     far = null
     farVotes = 0
+    sentence = null
     borrowed = false
     cusumScores.clear()
     cusumStarts.clear()
@@ -217,7 +222,7 @@ internal class LiveLanguageTracker private constructor(
     val probs = LinkedHashMap<String, Float>()
     probs[pred.code] = pred.probability
     val heard = AutoDetectPolicy.matchCandidate(pred.code, candidates)
-    if (heard != null && !isCovered(req.current, heard) && pred.probability >= CONFIDENCE_FAR_LIKELIER) {
+    if (heard != null && !isSame(req.current, heard) && pred.probability >= CONFIDENCE_FAR_LIKELIER) {
       val ofCurrent = detectLegacy.invoke(req.window, listOf(req.current))?.probability ?: 0f
       probs[req.current.code] = ofCurrent
     }
@@ -253,8 +258,21 @@ internal class LiveLanguageTracker private constructor(
     }
 
     countFarLikelier(heard, share)
+    if (heard == null || isSame(current, heard) || !(isHindi(heard) || (isHindi(current) && isEnglish(heard)))) {
+      sentence = null
+    } else if (heard != sentence) {
+      sentence = heard
+      sentenceSince = nextIndex - 1
+    }
     val cusumWinner = updateCusum(analysis, current, req.utteranceOver)
 
+    // First, because this knows where the sentence began. The others may redo only its end.
+    if (prediction != null && heard != null && heard == sentence && req.utteranceOver &&
+      isClearSentence(heard, prediction.probability, pCurrent)
+    ) {
+      val earliest = maxOf(req.from, nextIndex - SENTENCE_KEEP_CHUNKS, sentenceSince - WINDOW_CHUNKS)
+      return switchFrom(quietestChunk(earliest, sentenceSince - FAR_LIKELIER_MIN_CHUNKS), heard, prediction.probability)
+    }
     if (prediction != null && heard != null && !isSame(current, heard) && isUnwritten(prediction.probability, share)) {
       val covered = isCovered(current, heard)
       val grown = growths.last().index
@@ -316,7 +334,7 @@ internal class LiveLanguageTracker private constructor(
     for (candidate in candidates) {
       if (isCovered(current, candidate)) continue
       // Mixed English with Indian names often scores moderately as Hindi; keep Hindi on high-confidence path.
-      if (candidate.code.equals("hi", ignoreCase = true) && analysis.probabilityFor(candidate) < CONFIDENCE) {
+      if (isHindi(candidate) && analysis.probabilityFor(candidate) < CONFIDENCE) {
         cusumScores.remove(candidate.code)
         cusumStarts.remove(candidate.code)
         continue
@@ -353,6 +371,7 @@ internal class LiveLanguageTracker private constructor(
     rivalVotes = 0
     far = null
     farVotes = 0
+    sentence = null
     borrowed = false
     cusumScores.clear()
     cusumStarts.clear()
@@ -363,7 +382,7 @@ internal class LiveLanguageTracker private constructor(
 
   private fun countFarLikelier(heard: LanguageChoice?, share: Float) {
     // Indian names and sentences with English words in them sound like Hindi to the detector.
-    if (heard == null || share < FAR_LIKELIER_SHARE || heard.code.equals("hi", ignoreCase = true)) {
+    if (heard == null || share < FAR_LIKELIER_SHARE || isHindi(heard)) {
       far = null
       farVotes = 0
       return
@@ -374,6 +393,23 @@ internal class LiveLanguageTracker private constructor(
       farSince = nextIndex - 1
     }
     farVotes++
+  }
+
+  private fun isHindi(choice: LanguageChoice) = choice.code.equals("hi", ignoreCase = true)
+
+  private fun isEnglish(choice: LanguageChoice) =
+    choice.code.substringBefore('-').substringBefore('_').equals("en", ignoreCase = true)
+
+  /**
+   * Over a microphone Hindi often scores well below [CONFIDENCE], and so does English with Indian
+   * names. Only in real Hindi is English next to impossible over the whole sentence. The other way
+   * is easier: Hindi with English words in it never sounds like English.
+   */
+  private fun isClearSentence(heard: LanguageChoice, probability: Float, ofCurrent: Float): Boolean {
+    val hindi = isHindi(heard)
+    val ratio = if (hindi) HINDI_SENTENCE_RATIO else ENGLISH_SENTENCE_RATIO
+    return probability >= (if (hindi) CONFIDENCE_HINDI_SENTENCE else CONFIDENCE_ENGLISH_SENTENCE) &&
+      probability + RATIO_FLOOR >= ratio * (ofCurrent + RATIO_FLOOR)
   }
 
   private fun isUnwritten(probability: Float, share: Float): Boolean {
@@ -449,6 +485,14 @@ internal class LiveLanguageTracker private constructor(
     const val FAR_LIKELIER_MIN_CHUNKS = 4
     const val GROWTH_MARGIN_CHUNKS = 6
     const val CONFIDENCE_RETURN = 0.60f
+
+    /** A sentence that is over, see [isClearSentence]. It is redone from its start, up to 8 s back. */
+    const val CONFIDENCE_HINDI_SENTENCE = 0.50f
+    const val HINDI_SENTENCE_RATIO = 60f
+    const val CONFIDENCE_ENGLISH_SENTENCE = 0.40f
+    const val ENGLISH_SENTENCE_RATIO = 10f
+    const val RATIO_FLOOR = 0.001f
+    const val SENTENCE_KEEP_CHUNKS = 80
 
     /**
      * True when [current] already writes what is spoken in [heard], or when both are spelling /

@@ -1,6 +1,6 @@
 # Privacy policy
 
-*TinyDictate for Android. Last updated January 1, 2027.*
+*TinyDictate for Android. Last updated January 2, 2027.*
 
 TinyDictate turns your speech into text on your phone. It does not collect, sell or share personal
 data. There is no account, no advertising and no analytics.
@@ -24,8 +24,10 @@ data. There is no account, no advertising and no analytics.
 
 ## When TinyDictate uses the internet
 
-Only to download the speech models you choose. They come from GitHub, Hugging Face or jsDelivr. As with any download, these services see your
-IP address and which file was requested. They receive nothing you say or type. Their own privacy
+To download the speech models you choose, and newer versions of them when you ask for those. They
+come from GitHub, Hugging Face or jsDelivr. If you installed TinyDictate from GitHub, **Check for
+updates** asks GitHub for the newest version number, only when you tap it. As with any download,
+these services see your IP address and which file was requested. They receive nothing you say or type. Their own privacy
 policies apply:
 
 - [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement)
@@ -37,7 +39,7 @@ Links in Settings, such as this policy or the source code, open in your browser.
 ## Permissions
 
 - **Microphone:** to hear you while you dictate.
-- **Internet:** to download speech models.
+- **Internet:** to download speech models, and to check for updates when you tap that.
 - **Vibration:** for feedback when you tap a key.
 - **Notifications (optional):** to show progress and a Cancel button while an audio file is
   transcribing, and to tell you when it is done.

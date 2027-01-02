@@ -11,6 +11,7 @@ import {
   downloadSizeLabel,
   findLanguage,
   missingDownloads,
+  notYetChosen,
   searchLanguages,
   totalBytes,
 } from '@/data/languages';
@@ -26,11 +27,10 @@ export default function AddLanguagesScreen() {
   const [selected, setSelected] = useState<string[]>([]);
 
   const shown = useMemo(() => {
-    const mine = new Set(languages.map((l) => l.key));
     const all = query.trim()
       ? searchLanguages(query)
       : [...new Set([...POPULAR_LANGUAGES, ...ALL_LANGUAGES])];
-    return all.filter((l) => !mine.has(l.key));
+    return notYetChosen(all, languages);
   }, [languages, query]);
 
   // Files that are here or on their way cost nothing more.

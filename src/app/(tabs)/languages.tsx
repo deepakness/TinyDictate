@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ModelUpdate } from '@/components/ModelUpdate';
 import {
   Button,
   Chevron,
@@ -35,6 +36,7 @@ export default function LanguagesScreen() {
             <Button label="Try again" variant="soft" onPress={resumeDownloads} />
           </View>
         ) : null}
+        <ModelUpdate />
 
         {languages.length > 0 ? (
           <Section>

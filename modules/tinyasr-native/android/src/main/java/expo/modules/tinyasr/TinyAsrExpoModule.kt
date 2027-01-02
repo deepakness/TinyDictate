@@ -252,7 +252,8 @@ class TinyAsrExpoModule : Module() {
         mapOf(
           "fileName" to it.fileName,
           "sizeBytes" to it.sizeBytes,
-          "path" to it.path
+          "path" to it.path,
+          "outdated" to it.outdated
         )
       }
     }
@@ -277,13 +278,12 @@ class TinyAsrExpoModule : Module() {
       }
     }
 
-    AsyncFunction("downloadModel") { fileName: String, url: String, expectedBytes: Double, promise: Promise ->
+    AsyncFunction("downloadModel") { fileName: String, expectedBytes: Double, promise: Promise ->
       val mgr = engine.modelManager
       downloadExecutor.execute {
         try {
           val info = mgr.downloadAndDecompress(
             fileName = fileName,
-            urlString = url,
             expectedCompressedBytes = expectedBytes.toLong()
           ) { downloaded, total, progress ->
             sendEvent(
@@ -309,6 +309,10 @@ class TinyAsrExpoModule : Module() {
           promise.reject("ERR_DOWNLOAD_FAILED", t.message ?: "Model download failed", t)
         }
       }
+    }
+
+    AsyncFunction("checkModel") { fileName: String, promise: Promise ->
+      engine.checkPack(fileName) { promise.resolve(it) }
     }
 
     Function("cancelDownload") { fileName: String ->

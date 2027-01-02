@@ -65,7 +65,7 @@ internal class PieceRecognizer(
 
     try {
       if (customWords.isNotBlank()) {
-        TinyAsrNative.nativeFileSetContext(file, customWords.trim(), null, null, 1.5f)
+        TinyAsrNative.nativeFileSetContext(file, customWords.trim(), null, null, TinyAsrNative.DEFAULT_CONTEXT_SCORE)
       }
       for (span in audio) {
         if (isStopped()) break

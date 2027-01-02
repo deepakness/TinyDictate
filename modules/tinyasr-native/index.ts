@@ -36,6 +36,8 @@ export interface InstalledModel {
   fileName: string;
   sizeBytes: number;
   path: string;
+  /** A newer version can be downloaded. Only set for TinyASR models. */
+  outdated?: boolean;
 }
 
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -192,7 +194,9 @@ interface TinyAsrNativeModuleInterface {
   getInstalledModels(): Promise<InstalledModel[]>;
   getInstalledSherpaModels(): Promise<InstalledModel[]>;
   getPartialSherpaModels(): Promise<InstalledModel[]>;
-  downloadModel(fileName: string, url: string, expectedBytes: number): Promise<InstalledModel>;
+  downloadModel(fileName: string, expectedBytes: number): Promise<InstalledModel>;
+  /** Whether the model loads. Also false while dictating or transcribing. */
+  checkModel(fileName: string): Promise<boolean>;
   cancelDownload(fileName: string): boolean;
   deleteModel(fileName: string): Promise<boolean>;
   downloadSherpaModel(modelId: string): Promise<InstalledModel>;

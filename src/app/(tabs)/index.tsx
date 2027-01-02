@@ -8,6 +8,7 @@ import { DownloadStatus } from '@/components/DownloadStatus';
 import { Icon, type IconName } from '@/components/Icon';
 import { LanguageSheet } from '@/components/LanguageSheet';
 import { MicDock } from '@/components/MicDock';
+import { ModelUpdate } from '@/components/ModelUpdate';
 import { Chevron, Row, TabHeader } from '@/components/ui';
 import { languageLabel } from '@/data/languages';
 import { requestMicrophone } from '@/data/permissions';
@@ -23,7 +24,7 @@ export default function DictateScreen() {
 
 function Dictate() {
   const styles = useStyles();
-  const { settings, setup, languages, canDictate, downloads, refresh } = useAppState();
+  const { settings, setup, languages, canDictate, downloads, modelUpdates, refresh } = useAppState();
   const dictation = useDictation(settings);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -32,6 +33,10 @@ function Dictate() {
   const { confirmed, partial, isActive } = dictation;
   const hasText = Boolean(confirmed || partial);
   const auto = settings.activeLanguage === 'auto';
+  // Updates have their own progress with a way to cancel, unless something else is downloading too.
+  const updating =
+    downloads.length > 0 &&
+    downloads.every((d) => d.status !== 'failed' && modelUpdates.some((u) => u.file === d.file));
 
   useEffect(() => {
     if (!copied) return;
@@ -70,7 +75,8 @@ function Dictate() {
         onContentSizeChange={() => isActive && scroll.current?.scrollToEnd({ animated: true })}
         style={styles.flex}
       >
-        {downloads.length > 0 ? <DownloadStatus /> : null}
+        {updating ? null : <DownloadStatus />}
+        {updating || (!isActive && !hasText && downloads.length === 0) ? <ModelUpdate /> : null}
         {setup && !setup.imeEnabled && !isActive ? (
           <View style={styles.card}>
             <Row

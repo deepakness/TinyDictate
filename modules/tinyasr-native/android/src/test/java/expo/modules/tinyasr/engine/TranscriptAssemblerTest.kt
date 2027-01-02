@@ -226,4 +226,56 @@ class TranscriptAssemblerTest {
     assertEquals(" Next", p2.currentPartialText)
     assertEquals("Hello world. Next", p2.fullText)
   }
+
+  private fun wordsJson(text: String) =
+    text.split(' ').mapIndexed { i, w -> """{"text":"$w","start":$i.0,"end":$i.5}""" }.joinToString(",", "[", "]")
+
+  private val seen = "the princess of the band but by the"
+
+  @Test
+  fun wordsOnTheScreenSurviveAnEmptyEnding() {
+    val assembler = TranscriptAssembler()
+    assembler.applyEventsJson("""[{"type":"commit","words":${wordsJson("Hello there.")}}]""")
+    assembler.applyEventsJson("""[{"type":"partial","open":${wordsJson(seen)},"tail":[]}]""")
+    val end = assembler.applyEventsJson("""[{"type":"partial","open":[],"tail":[]}]""", finished = true)
+    assertEquals(" $seen", end.newlyCommittedText)
+    assertEquals("Hello there. $seen", assembler.getFullText())
+  }
+
+  @Test
+  fun wordsOnTheScreenSurviveWhenMostOfTheSentenceIsLost() {
+    val assembler = TranscriptAssembler()
+    assembler.applyEventsJson("""[{"type":"partial","open":${wordsJson(seen)},"tail":[]}]""")
+    val end = assembler.applyEventsJson(
+      """[{"type":"commit","words":${wordsJson("the princess.")}},{"type":"partial","open":[],"tail":[]}]"""
+    )
+    assertEquals(seen, end.newlyCommittedText)
+    assertEquals(seen, assembler.getFullText())
+  }
+
+  @Test
+  fun aBetterEndingReplacesTheWordsOnTheScreen() {
+    val assembler = TranscriptAssembler()
+    assembler.applyEventsJson("""[{"type":"partial","open":${wordsJson(seen)},"tail":[]}]""")
+    val better = "the princess of a band bought it."
+    val end = assembler.applyEventsJson("""[{"type":"commit","words":${wordsJson(better)}}]""", finished = true)
+    assertEquals(better, end.newlyCommittedText)
+  }
+
+  @Test
+  fun aShortNoiseCanStillBeTakenBack() {
+    val assembler = TranscriptAssembler()
+    assembler.applyEventsJson("""[{"type":"partial","open":${wordsJson("oh yes")},"tail":[]}]""")
+    assembler.applyEventsJson("""[{"type":"partial","open":[],"tail":[]}]""", finished = true)
+    assertEquals("", assembler.getFullText())
+  }
+
+  @Test
+  fun aSentenceThatIsStillOpenMayChangeFreely() {
+    val assembler = TranscriptAssembler()
+    assembler.applyEventsJson("""[{"type":"partial","open":${wordsJson(seen)},"tail":[]}]""")
+    assembler.applyEventsJson("""[{"type":"partial","open":[],"tail":[]}]""")
+    assembler.applyEventsJson("""[{"type":"partial","open":${wordsJson(seen)},"tail":[]}]""")
+    assertEquals(seen, assembler.getFullText())
+  }
 }

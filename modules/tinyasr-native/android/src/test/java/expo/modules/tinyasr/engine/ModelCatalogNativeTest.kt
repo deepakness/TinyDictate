@@ -36,6 +36,45 @@ class ModelCatalogNativeTest {
   }
 
   @Test
+  fun resolveAutoCandidatesDoesNotListEnglishTwiceWhileBothModelsAreThere() {
+    val installed = listOf("en-ru-uk.tzf", "en.tzf")
+    assertEquals(
+      listOf("en-ru-uk.tzf"),
+      ModelCatalogNative.resolveAutoCandidates(installed, listOf("en-ru-uk.tzf:en")).map { it.packFile }
+    )
+    assertEquals(listOf("en.tzf"), ModelCatalogNative.resolveAutoCandidates(installed, emptyList()).map { it.packFile })
+    val moved = ModelCatalogNative.resolveAutoCandidates(installed, listOf("en.tzf:en", "en-ru-uk.tzf:ru"))
+    assertEquals(listOf("en", "ru"), moved.map { it.code })
+  }
+
+  @Test
+  fun modelLanguagesKeepTheCodesOfTheCatalog() {
+    val english = listOf("en-US", "en-CA", "en-GB", "en-AU")
+    for (requested in listOf("en", "en-US", "en-GB", "en-IN", "auto")) {
+      assertEquals("en", ModelCatalogNative.resolveModelLanguage("en.tzf", english, requested))
+    }
+    val arabic = listOf("ar", "ar-EG", "ar-Levantine")
+    assertEquals("ar-EG", ModelCatalogNative.resolveModelLanguage("ar.tzf", arabic, "ar-EG"))
+    assertEquals("ar", ModelCatalogNative.resolveModelLanguage("ar.tzf", arabic, "ar"))
+    val chinese = listOf("zh-Hans", "zh-Hant")
+    assertEquals("zh-Hans", ModelCatalogNative.resolveModelLanguage("zh.tzf", chinese, "zh"))
+    val serbian = listOf("bg", "sr", "sr_latn")
+    assertEquals("sr_latn", ModelCatalogNative.resolveModelLanguage("bg-sr-hr-bs-sl-mk.tzf", serbian, "sr_latn"))
+    assertEquals("ru", ModelCatalogNative.resolveModelLanguage("en-ru-uk.tzf", listOf("en", "ru", "uk"), "ru"))
+    assertEquals(null, ModelCatalogNative.resolveModelLanguage("en.tzf", emptyList(), "en"))
+  }
+
+  @Test
+  fun modelsAreOutdatedOnlyWhenTheirChecksumIsNotTheLatest() {
+    val latest = ModelFiles.sha256("en.tzf")!!
+    assertFalse(ModelFiles.isOutdated("en.tzf", latest))
+    assertTrue(ModelFiles.isOutdated("en.tzf", "0".repeat(64)))
+    // Downloaded by 1.4.3, which did not keep checksums. None of those models has changed since.
+    assertFalse(ModelFiles.isOutdated("hi-mr-ur.tzf", null))
+    assertFalse(ModelFiles.isOutdated("something-else.tzf", "0".repeat(64)))
+  }
+
+  @Test
   fun buildMirrorUrlsProvidesThreeMirrorsForTinyLidAndTwoForLargePacks() {
     val lidUrls = ModelManager.buildMirrorUrls(
       fileName = ModelManager.LID_FILE,

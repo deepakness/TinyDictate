@@ -357,6 +357,24 @@ class TinyAsrEngine private constructor(context: Context) {
     }
   }
 
+  /** Whether [packFile] loads. Also false while the engine is in use, so nothing is interrupted. */
+  fun checkPack(packFile: String, onComplete: (Boolean) -> Unit) {
+    engineHandler.post {
+      val idle = !listening.get() && !fileBusy.get() && sessionPtr == 0L &&
+        speculativeState == null && sherpaLiveState == null
+      val works = idle && try {
+        val settings = DictationSettings.load(appContext)
+        ensureTinyPackLoadedLocked(packFile, settings.enableParagraphs)
+        scheduleIdleUnloadLocked(settings.idleUnloadSeconds)
+        true
+      } catch (t: Throwable) {
+        Log.e(TAG, "$packFile does not load", t)
+        false
+      }
+      onComplete(works)
+    }
+  }
+
   fun unloadNow() {
     engineHandler.post {
       if (!listening.get() && sessionPtr == 0L && speculativeState == null && sherpaLiveState == null) {
@@ -555,7 +573,7 @@ class TinyAsrEngine private constructor(context: Context) {
     val title = customWords.trim().ifEmpty { null }
     val desc = contextText?.trim()?.takeLast(CONTEXT_MAX_CHARS)?.ifEmpty { null }
     if (title != null || desc != null) {
-      TinyAsrNative.nativeSessionSetContext(ptr, title, desc, null, 1.5f)
+      TinyAsrNative.nativeSessionSetContext(ptr, title, desc, null, TinyAsrNative.DEFAULT_CONTEXT_SCORE)
     }
   }
 
@@ -849,7 +867,7 @@ class TinyAsrEngine private constructor(context: Context) {
       state.stopRequested = true
       engineHandler.post(autoStopRunnable)
     } else if (allowAutoStop && autoStopEnabled && !speechSeenInSession &&
-      silentMs >= stopAfterSilenceMs * PauseDetector.WORDLESS_FACTOR
+      silentMs >= PauseDetector.wordlessAfterMs(stopAfterSilenceMs)
     ) {
       engineHandler.post(nothingSaidRunnable)
     }
@@ -1108,9 +1126,6 @@ class TinyAsrEngine private constructor(context: Context) {
 
     val delta = assembler.applyEventsJson(json)
     if (assembler.hasAnyWords()) speechSeenInSession = true
-    if (delta.endOfTurnProbability > 0.0) {
-      pauseDetector.notifyEndOfTurn(delta.endOfTurnProbability)
-    }
     activeListener?.onDelta(delta)
     // Words that only become final are not new speech.
     val heardWords = delta.currentPartialText.isNotEmpty() && delta.currentPartialText != lastPartialText
@@ -1224,7 +1239,7 @@ class TinyAsrEngine private constructor(context: Context) {
         if (notifyFinish) {
           val finishJson = TinyAsrNative.nativeSessionFinish(ptr)
           if (finishJson.isNotEmpty() && finishJson != "[]") {
-            val delta = assembler.applyEventsJson(finishJson)
+            val delta = assembler.applyEventsJson(finishJson, finished = true)
             listener?.onDelta(delta)
           }
         }
@@ -1386,18 +1401,8 @@ class TinyAsrEngine private constructor(context: Context) {
     }
   }
 
-  private fun resolveLanguageForPack(pack: CachedTinyPack, requested: String): String? {
-    if (pack.languages.isEmpty()) return null
-    val exact = pack.languages.firstOrNull { it.equals(requested, ignoreCase = true) }
-    if (exact != null) return exact
-    val base = requested.substringBefore('-').substringBefore('_')
-    val prefixMatch = pack.languages.firstOrNull {
-      it.equals(base, ignoreCase = true) ||
-        it.startsWith("$base-", ignoreCase = true) ||
-        it.startsWith("${base}_", ignoreCase = true)
-    }
-    return prefixMatch ?: pack.languages.firstOrNull()
-  }
+  private fun resolveLanguageForPack(pack: CachedTinyPack, requested: String): String? =
+    ModelCatalogNative.resolveModelLanguage(pack.packFile, pack.languages, requested)
 
   private fun unloadTinyPacksOnlyLocked() {
     for (entry in tinyPackCache.values) {

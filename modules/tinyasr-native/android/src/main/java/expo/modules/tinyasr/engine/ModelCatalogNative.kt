@@ -12,6 +12,7 @@ data class LanguageChoice(
  */
 object ModelCatalogNative {
   private val packLanguages: Map<String, List<Pair<String, String>>> = linkedMapOf(
+    "en.tzf" to listOf("en" to "English"),
     "en-ru-uk.tzf" to listOf("en" to "English", "ru" to "Russian", "uk" to "Ukrainian"),
     "hi-mr-ur.tzf" to listOf("hi" to "Hindi", "mr" to "Marathi", "ur" to "Urdu"),
     "en-es-it-pt.tzf" to listOf("es" to "Spanish", "it" to "Italian", "pt" to "Portuguese"),
@@ -72,6 +73,27 @@ object ModelCatalogNative {
     return result
   }
 
+  /**
+   * The code to use for [requested] in a model that has [modelLanguages], or null when the model is empty.
+   * Keeps to the codes above: the model may only know variants ("en-US"), and takes "en" for the first of them.
+   */
+  fun resolveModelLanguage(packFile: String, modelLanguages: List<String>, requested: String): String? {
+    fun matches(language: String, code: String) =
+      language.equals(code, ignoreCase = true) ||
+        language.startsWith("$code-", ignoreCase = true) ||
+        language.startsWith("${code}_", ignoreCase = true)
+
+    val base = requested.substringBefore('-').substringBefore('_')
+    val model = modelLanguages.firstOrNull { it.equals(requested, ignoreCase = true) }
+      ?: modelLanguages.firstOrNull { matches(it, base) }
+      ?: modelLanguages.firstOrNull()
+      ?: return null
+    val known = packLanguages[packFile].orEmpty().map { it.first }
+    return known.firstOrNull { it.equals(model, ignoreCase = true) }
+      ?: known.firstOrNull { matches(model, it) }
+      ?: model
+  }
+
   fun findBestInstalledMatch(requestedTag: String, installedPackFiles: List<String>): LanguageChoice? {
     val choices = getLanguageChoicesForPacks(installedPackFiles)
     if (choices.isEmpty()) return null
@@ -93,12 +115,14 @@ object ModelCatalogNative {
    * - For any installed pack with no explicit entries in `preferredKeys`, includes ONLY that
    *   pack's primary (first) language (e.g. `en` for `en-ru-uk.tzf`, `hi` for `hi-mr-ur.tzf`),
    *   avoiding sister-language script conflicts like Hindi vs Urdu unless explicitly opted in.
+   *   A language that is already there from another pack is not added again.
    */
   fun resolveAutoCandidates(
     installedPackFiles: List<String>,
     preferredKeys: List<String>
   ): List<LanguageChoice> {
     val installedPacks = installedPackFiles.filter { it.endsWith(".tzf") }.distinct()
+      .sortedBy { pack -> packLanguages.keys.indexOf(pack).takeIf { it >= 0 } ?: Int.MAX_VALUE }
     val installedSet = installedPacks.toSet()
     if (installedSet.isEmpty()) return emptyList()
 
@@ -126,6 +150,7 @@ object ModelCatalogNative {
     for (pack in installedPacks) {
       if (coveredPacks.contains(pack)) continue
       val primary = allInstalledChoices.firstOrNull { it.packFile == pack } ?: continue
+      if (result.any { it.code.equals(primary.code, ignoreCase = true) }) continue
       val dedupKey = "${primary.packFile}:${primary.code.lowercase()}"
       if (seenKeys.add(dedupKey)) {
         result.add(primary)
