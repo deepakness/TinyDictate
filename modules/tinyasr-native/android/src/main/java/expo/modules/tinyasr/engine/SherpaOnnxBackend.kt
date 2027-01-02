@@ -80,7 +80,7 @@ class SherpaOnnxBackend(private val modelManager: ModelManager) {
     return Vad(assetManager = null, config = config).also { vad = it }
   }
 
-  fun decodeSegment(samples: FloatArray): DecodeOutput {
+  fun decodeSegment(samples: FloatArray, customWords: String? = null): DecodeOutput {
     val rec = recognizer ?: throw IllegalStateException("Sherpa-ONNX recognizer is not loaded")
     if (samples.isEmpty()) return DecodeOutput("", null)
     val stream = rec.createStream()
@@ -88,9 +88,14 @@ class SherpaOnnxBackend(private val modelManager: ModelManager) {
       stream.acceptWaveform(samples, 16_000)
       rec.decode(stream)
       val result = rec.getResult(stream)
-      val cleanText = cleanTranscript(result.text)
+      val cleaned = cleanTranscript(result.text)
+      val finalText = if (!customWords.isNullOrBlank()) {
+        CustomWordCorrector.apply(cleaned, customWords)
+      } else {
+        cleaned
+      }
       val lang = cleanLangTag(result.lang)
-      return DecodeOutput(cleanText, lang)
+      return DecodeOutput(finalText, lang)
     } finally {
       stream.release()
     }

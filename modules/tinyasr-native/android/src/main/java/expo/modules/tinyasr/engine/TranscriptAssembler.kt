@@ -43,13 +43,25 @@ class TranscriptAssembler {
   /** Where the current session began; its own word times count from zero. */
   private var sessionStart = 0.0
 
+  /** Normalized text of the last frozen word right before a switch, to avoid boundary duplicates. */
+  private var boundaryDedupWord: String? = null
+
+  /** The new session's first words are final, so only a full rewrite can bring the duplicate back. */
+  private var boundaryCommitted = false
+
   fun reset() {
     frozenCommittedWords.clear()
     committedWords.clear()
     openWords = emptyList()
     tailWords = emptyList()
     sessionStart = 0.0
+    boundaryDedupWord = null
+    boundaryCommitted = false
   }
+
+  /** End timestamp in seconds of the latest recognized word, or -1.0 if none yet. */
+  fun lastWordEndSeconds(): Double =
+    (tailWords.lastOrNull() ?: openWords.lastOrNull() ?: lastCommittedWord())?.end ?: -1.0
 
   /**
    * Continues in a new recognizer session that starts [atSeconds] into the dictation: words from
@@ -69,6 +81,9 @@ class TranscriptAssembler {
     openWords = emptyList()
     tailWords = emptyList()
     sessionStart = atSeconds
+    boundaryDedupWord = frozenCommittedWords.lastOrNull()?.text?.let(::normalizeBoundaryWord)
+      ?.takeIf { it.length >= 2 }
+    boundaryCommitted = false
 
     val after = getFullText()
     return TranscriptDelta(
@@ -99,6 +114,42 @@ class TranscriptAssembler {
 
   private fun hasCommittedWords(): Boolean =
     committedWords.isNotEmpty() || frozenCommittedWords.isNotEmpty()
+
+  /** Drops a single duplicated word immediately across a mid-dictation language-switch boundary. */
+  private fun dedupBoundaryLeading(words: List<AsrWord>): List<AsrWord> {
+    val target = boundaryDedupWord ?: return words
+    if (words.isEmpty()) return words
+    val firstNorm = normalizeBoundaryWord(words.first().text)
+    return if (firstNorm == target) words.drop(1) else words
+  }
+
+  private fun normalizeBoundaryWord(text: String): String =
+    text.lowercase().filter {
+      // Vowel signs are marks, not letters: without them "मेरी" and "मेरा" would be the same word.
+      it.isLetterOrDigit() || it.category in COMBINING_MARKS
+    }
+
+  /** Updates a live composing partial from an external recognizer (e.g. Sherpa simulated streaming). */
+  fun setExternalPartialText(rawText: String): TranscriptDelta {
+    val trimmed = rawText.trim()
+    openWords = if (trimmed.isEmpty()) emptyList() else listOf(AsrWord(trimmed, 0.0, 0.0, join = false))
+    tailWords = emptyList()
+    val partialStr = if (trimmed.isEmpty()) {
+      ""
+    } else {
+      val needsLeadingSpace =
+        hasCommittedWords() && lastCommittedWord()?.text?.endsWith("\n") != true
+      (if (needsLeadingSpace) " " else "") + trimmed
+    }
+    return TranscriptDelta(
+      newlyCommittedText = "",
+      replacedAllCommittedText = null,
+      currentPartialText = partialStr,
+      fullText = getFullText(),
+      endOfTurnDetected = false,
+      endOfTurnProbability = 0.0
+    )
+  }
 
   /** Appends an external committed utterance (e.g. from Sherpa-ONNX) with proper spacing. */
   fun appendExternalText(rawText: String): TranscriptDelta {
@@ -161,24 +212,29 @@ class TranscriptAssembler {
     for (event in events) {
       when (event) {
         is AsrEvent.Commit -> {
-          if (event.words.isNotEmpty()) {
+          val words = if (boundaryCommitted) event.words else dedupBoundaryLeading(event.words)
+          if (event.words.isNotEmpty()) boundaryCommitted = true
+          if (words.isNotEmpty()) {
             val hadPrior = hasCommittedWords()
             val prevEndsWithNewline = lastCommittedWord()?.text?.endsWith("\n") == true
-            val firstWord = event.words.first()
-            val chunkText = formatWords(event.words)
+            val firstWord = words.first()
+            val chunkText = formatWords(words)
             if (hadPrior && !prevEndsWithNewline && !firstWord.join && !isNewlineToken(firstWord.text)) {
               newlyCommitted.append(' ')
             }
             newlyCommitted.append(chunkText)
-            committedWords.addAll(shifted(event.words))
+            committedWords.addAll(shifted(words))
           }
           openWords = emptyList()
           tailWords = emptyList()
         }
 
         is AsrEvent.Replace -> {
+          // Repeats the whole session from its first word, so the duplicate is in here again.
+          val words = dedupBoundaryLeading(event.words)
+          if (event.words.isNotEmpty()) boundaryCommitted = true
           committedWords.clear()
-          committedWords.addAll(shifted(event.words))
+          committedWords.addAll(shifted(words))
           openWords = emptyList()
           tailWords = emptyList()
           replacedAll = formatWords(allCommittedWords())
@@ -186,8 +242,11 @@ class TranscriptAssembler {
         }
 
         is AsrEvent.Partial -> {
-          openWords = shifted(event.open)
-          tailWords = shifted(event.tail)
+          val dedupOpen = if (boundaryCommitted) event.open else dedupBoundaryLeading(event.open)
+          val dedupTail =
+            if (boundaryCommitted || event.open.isNotEmpty()) event.tail else dedupBoundaryLeading(event.tail)
+          openWords = shifted(dedupOpen)
+          tailWords = shifted(dedupTail)
         }
 
         is AsrEvent.Eou -> {
@@ -223,6 +282,8 @@ class TranscriptAssembler {
 
   companion object {
     private const val CUT_TOLERANCE_SECONDS = 0.05
+    private val COMBINING_MARKS =
+      setOf(CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK)
 
     fun isNewlineToken(text: String): Boolean = text == "\n" || text == "\n\n"
 

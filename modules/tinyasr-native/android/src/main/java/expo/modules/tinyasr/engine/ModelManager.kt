@@ -120,7 +120,9 @@ class ModelManager(context: Context) {
           continue
         }
         val tmp = File(dir, "${fileSpec.localName}.tmp")
-        if (tmp.exists()) tmp.delete()
+        if (tmp.exists() && (tmp.length() <= 0L || tmp.length() > fileSpec.bytes)) {
+          tmp.delete()
+        }
         activeTmp = tmp
 
         val url = spec.fileUrl(fileSpec.remoteName)
@@ -148,10 +150,9 @@ class ModelManager(context: Context) {
       activeTmp?.delete()
       throw cancelled
     } catch (t: Throwable) {
-      activeTmp?.delete()
+      // Keep partial .tmp on network failure so HTTP Range resume can continue where it stopped.
       throw IllegalStateException(userMessageFor(listOf(t)), t)
     } finally {
-      activeTmp?.delete()
       activeCancels.remove(key, cancelFlag)
     }
   }
@@ -177,25 +178,50 @@ class ModelManager(context: Context) {
     cancelFlag: AtomicBoolean,
     onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
   ) {
-    val connection = openFollowingRedirects(urlString)
+    val existingBytes = if (tmpFile.isFile && tmpFile.length() in 1L until expectedBytes) {
+      tmpFile.length()
+    } else {
+      0L
+    }
+    var connection = openFollowingRedirects(urlString, rangeStart = existingBytes)
     try {
-      val code = connection.responseCode
+      var code = connection.responseCode
+      var resumeOffset = 0L
+      if (existingBytes > 0L && code == 206) {
+        resumeOffset = existingBytes
+        Log.i(TAG, "Resuming $displayName from byte $resumeOffset")
+      } else if (existingBytes > 0L && code == 416) {
+        connection.disconnect()
+        tmpFile.delete()
+        connection = openFollowingRedirects(urlString, rangeStart = 0L)
+        code = connection.responseCode
+      } else if (existingBytes > 0L && code in 200..299) {
+        // Server ignored Range and sent the entire file; overwrite from byte 0.
+        resumeOffset = 0L
+      }
       if (code !in 200..299) {
         throw IllegalStateException("HTTP $code downloading $displayName")
       }
-      val contentLength = connection.contentLengthLong.takeIf { it > 0L }
-        ?: expectedBytes.takeIf { it > 0L }
-        ?: -1L
+      val remainingLength = connection.contentLengthLong.takeIf { it > 0L }
+      val totalLength = when {
+        remainingLength != null -> resumeOffset + remainingLength
+        expectedBytes > 0L -> expectedBytes
+        else -> -1L
+      }
+
+      if (resumeOffset > 0L) {
+        onProgress(resumeOffset, totalLength)
+      }
 
       val countingStream = CountingInputStream(
         BufferedInputStream(connection.inputStream, 64 * 1024),
         cancelFlag
       ) { bytesRead ->
-        onProgress(bytesRead, contentLength)
+        onProgress(resumeOffset + bytesRead, totalLength)
       }
 
       countingStream.use { input ->
-        FileOutputStream(tmpFile).use { out ->
+        FileOutputStream(tmpFile, resumeOffset > 0L).use { out ->
           val buf = ByteArray(64 * 1024)
           while (true) {
             if (cancelFlag.get()) {
@@ -211,6 +237,7 @@ class ModelManager(context: Context) {
       }
 
       if (tmpFile.length() < 1_000L) {
+        tmpFile.delete()
         throw IllegalStateException("Downloaded file $displayName is unexpectedly small (${tmpFile.length()} bytes)")
       }
       if (targetFile.exists()) targetFile.delete()
@@ -437,7 +464,7 @@ class ModelManager(context: Context) {
     return if (file.exists()) file.delete() else false
   }
 
-  private fun openFollowingRedirects(initialUrl: String): HttpURLConnection {
+  private fun openFollowingRedirects(initialUrl: String, rangeStart: Long = 0L): HttpURLConnection {
     var currentUrl = initialUrl
     var redirects = 0
     while (redirects < 6) {
@@ -447,6 +474,9 @@ class ModelManager(context: Context) {
         readTimeout = 45_000
         setRequestProperty("User-Agent", "TinyDictate-Android")
         setRequestProperty("Accept-Encoding", "identity")
+        if (rangeStart > 0L) {
+          setRequestProperty("Range", "bytes=$rangeStart-")
+        }
       }
       val code = conn.responseCode
       if (code in 300..399) {

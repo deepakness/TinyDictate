@@ -46,4 +46,29 @@ class SpeechSplitterTest {
   fun anEmptyRecordingHasNoSpans() {
     assertNull(SpeechSplitter().finish())
   }
+
+  @Test
+  fun customVadPredicateCutsEvenUnderConstantLoudBackgroundNoise() {
+    // Loud constant audio where RMS never dips, but VAD flags silence between 2.0s and 2.5s.
+    var frameIdx = 0
+    val splitter = SpeechSplitter { _ ->
+      val idx = frameIdx++
+      idx !in 20..24
+    }
+    val audio = sound(4.5, level = 0.2f)
+    val spans = splitter.push(audio) + listOfNotNull(splitter.finish())
+    assertEquals(2, spans.size)
+    assertTrue(spans[0].endsInPause)
+    assertArrayEquals(audio, spans.flatMap { it.pcm.toList() }.toFloatArray(), 0f)
+  }
+
+  @Test
+  fun splitAtQuietestPreservesAllSamplesAndCutsAtInternalDip() {
+    val audio = sound(2.0, 0.1f) + sound(0.2, 0.005f) + sound(2.0, 0.1f)
+    val span = AudioSpan(16_000L, audio, endsInPause = true)
+    val pair = SpeechSplitter.splitAtQuietest(span)!!
+    assertArrayEquals(audio, pair.first.pcm + pair.second.pcm, 0f)
+    assertEquals(pair.first.endSample, pair.second.startSample)
+    assertEquals(3.0, pair.first.endSample / 16_000.0, 0.25)
+  }
 }

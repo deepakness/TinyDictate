@@ -119,6 +119,7 @@ object AudioFileDecoder {
 
       val accumulator = FloatArray(CHUNK_SAMPLES)
       var accLen = 0
+      var scratchBytes = ByteArray(16 * 1024)
 
       fun emitFloat(samples: FloatArray) {
         var offset = 0
@@ -159,9 +160,11 @@ object AudioFileDecoder {
             if (outBuf != null && bufferInfo.size > 0) {
               outBuf.position(bufferInfo.offset)
               outBuf.limit(bufferInfo.offset + bufferInfo.size)
-              val raw = ByteArray(bufferInfo.size)
-              outBuf.get(raw)
-              val resampled = resampler.processPcm16(raw, raw.size)
+              if (scratchBytes.size < bufferInfo.size) {
+                scratchBytes = ByteArray(bufferInfo.size)
+              }
+              outBuf.get(scratchBytes, 0, bufferInfo.size)
+              val resampled = resampler.processPcm16(scratchBytes, bufferInfo.size)
               if (resampled.isNotEmpty()) {
                 emitFloat(resampled)
               }

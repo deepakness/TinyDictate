@@ -1,9 +1,13 @@
 package expo.modules.tinyasr.engine
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Process
 import android.util.Log
 import java.util.concurrent.atomic.AtomicBoolean
@@ -11,11 +15,13 @@ import kotlin.math.sqrt
 
 /**
  * Captures 16 kHz mono PCM16 audio from Android's microphone on a dedicated high-priority thread,
- * converts it to normalized [-1, 1] floats in ~100 ms chunks, and reports RMS audio levels.
+ * converts it to normalized [-1, 1] floats in ~100 ms chunks, and reports both UI-normalized and
+ * raw RMS audio levels so downstream detectors never need to recompute RMS.
  */
 class AudioCapture(
-  private val onChunk: (pcm: FloatArray, rmsLevel: Float) -> Unit,
-  private val onError: (String) -> Unit
+  private val onChunk: (pcm: FloatArray, normalizedLevel: Float, rawRms: Float) -> Unit,
+  private val onError: (String) -> Unit,
+  private val context: Context? = null
 ) {
   private val running = AtomicBoolean(false)
   private var thread: Thread? = null
@@ -63,6 +69,8 @@ class AudioCapture(
       return
     }
 
+    preferHeadsetMicIfConnected(recorder)
+
     val worker = Thread({
       Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
       val shortBuf = ShortArray(CHUNK_SAMPLES)
@@ -85,7 +93,7 @@ class AudioCapture(
             }
             val rms = sqrt(sumSq / read).toFloat()
             val normalizedLevel = (rms * 5.0f).coerceIn(0f, 1f)
-            onChunk(floats, normalizedLevel)
+            onChunk(floats, normalizedLevel, rms)
           } else if (read < 0) {
             Log.w(TAG, "AudioRecord.read returned error $read")
             if (read == AudioRecord.ERROR_DEAD_OBJECT || read == AudioRecord.ERROR_INVALID_OPERATION) {
@@ -116,6 +124,30 @@ class AudioCapture(
 
     thread = worker
     worker.start()
+  }
+
+  /**
+   * Prefers an active BLE Audio / USB / wired headset microphone when connected without forcing a
+   * blocking telephony Bluetooth SCO handshake.
+   */
+  private fun preferHeadsetMicIfConnected(recorder: AudioRecord) {
+    val ctx = context ?: return
+    try {
+      val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+      val inputs = am.getDevices(AudioManager.GET_DEVICES_INPUTS)
+      val preferred = inputs.firstOrNull {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+          it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+      } ?: inputs.firstOrNull {
+        it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+          it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+      }
+      if (preferred != null) {
+        recorder.setPreferredDevice(preferred)
+      }
+    } catch (t: Throwable) {
+      Log.d(TAG, "Preferred headset routing skipped: ${t.message}")
+    }
   }
 
   fun stop() {

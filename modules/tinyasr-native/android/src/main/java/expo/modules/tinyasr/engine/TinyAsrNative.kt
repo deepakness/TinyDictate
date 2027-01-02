@@ -104,5 +104,12 @@ object TinyAsrNative {
     pcm: FloatArray,
     length: Int
   ): Int
+  @JvmStatic external fun nativeLidAnalyze(
+    lidPtr: Long,
+    pcm: FloatArray,
+    length: Int,
+    candidatesCsv: String?,
+    exact: Boolean
+  ): String?
   @JvmStatic external fun nativeLidFree(lidPtr: Long)
 }

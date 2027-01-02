@@ -12,8 +12,13 @@ internal class AudioSpan(val startSample: Long, val pcm: FloatArray, val endsInP
  *
  * Cutting every few seconds instead goes through the middle of sentences, and mixes two languages in
  * one stretch. Nothing is left out: the spans together are the whole recording.
+ *
+ * When [isSpeechFrame] is supplied (e.g. from Silero VAD), pause detection uses neural speech
+ * activity instead of raw RMS so background music or steady traffic does not prevent sentence cuts.
  */
-internal class SpeechSplitter {
+internal class SpeechSplitter(
+  private val isSpeechFrame: ((FloatArray) -> Boolean)? = null
+) {
   private var frames = ArrayList<FloatArray>()
   private var levels = ArrayList<Float>()
   private var partial = FloatArray(0)
@@ -50,7 +55,9 @@ internal class SpeechSplitter {
     recentLevels.addLast(level)
     if (recentLevels.size > LEVELS_KEPT) recentLevels.removeFirst()
     // Relative to the speaker's own level, so quiet recordings work too.
-    quietFrames = if (level > maxOf(MIN_LEVEL, LOUD_SHARE * recentLevels.max())) 0 else quietFrames + 1
+    val speaking = isSpeechFrame?.invoke(frame)
+      ?: (level > maxOf(MIN_LEVEL, LOUD_SHARE * recentLevels.max()))
+    quietFrames = if (speaking) 0 else quietFrames + 1
 
     if (quietFrames >= PAUSE_FRAMES && frames.size >= MIN_FRAMES) {
       return take(frames.size - quietFrames / 2, endsInPause = true)
@@ -83,7 +90,7 @@ internal class SpeechSplitter {
     return sqrt(sum / frame.size).toFloat()
   }
 
-  private companion object {
+  internal companion object {
     // Frames are 100 ms. Values were tuned on mixed English and Hindi recordings.
     const val FRAME = 1_600
     const val PAUSE_FRAMES = 4
@@ -93,5 +100,35 @@ internal class SpeechSplitter {
     const val LEVELS_KEPT = 41
     const val MIN_LEVEL = 0.002f
     const val LOUD_SHARE = 0.15f
+
+    /**
+     * Splits a long span in two at its quietest internal frame within the middle 50%,
+     * preserving every sample so mid-sentence language switches inside a continuous stretch can
+     * be recognized in their respective languages.
+     */
+    fun splitAtQuietest(span: AudioSpan): Pair<AudioSpan, AudioSpan>? {
+      val frameCount = span.pcm.size / FRAME
+      if (frameCount < 16) return null
+      val startFrame = frameCount / 4
+      val endFrame = (frameCount * 3) / 4
+      var bestFrame = frameCount / 2
+      var bestEnergy = Double.MAX_VALUE
+      for (f in startFrame until endFrame) {
+        val off = f * FRAME
+        var sum = 0.0
+        for (i in off until off + FRAME) {
+          val s = span.pcm[i].toDouble()
+          sum += s * s
+        }
+        if (sum < bestEnergy) {
+          bestEnergy = sum
+          bestFrame = f
+        }
+      }
+      val cutSample = bestFrame * FRAME
+      val first = AudioSpan(span.startSample, span.pcm.copyOfRange(0, cutSample), endsInPause = false)
+      val second = AudioSpan(span.startSample + cutSample, span.pcm.copyOfRange(cutSample, span.pcm.size), span.endsInPause)
+      return first to second
+    }
   }
 }
