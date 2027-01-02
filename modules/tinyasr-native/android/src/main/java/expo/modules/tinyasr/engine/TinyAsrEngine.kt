@@ -129,7 +129,7 @@ class TinyAsrEngine private constructor(context: Context) {
   private class SherpaLiveState(
     val spec: SherpaModelSpec,
     val languageHint: String,
-    val customWords: String,
+    val settings: DictationSettings,
     val vad: Vad,
     val pendingPcm: FloatRingBuffer = FloatRingBuffer(SherpaOnnxBackend.VAD_WINDOW_SIZE * 4),
     val vadWindow: FloatArray = FloatArray(SherpaOnnxBackend.VAD_WINDOW_SIZE),
@@ -447,7 +447,7 @@ class TinyAsrEngine private constructor(context: Context) {
           modelManager.hasSherpaModel(sherpaSpec.id) &&
           SherpaCatalogNative.supportsRequest(sherpaSpec, requestedLang, preferredCodes)
         ) {
-          startSherpaLiveSessionLocked(listener, sherpaSpec, requestedLang, settings.customWords)
+          startSherpaLiveSessionLocked(listener, sherpaSpec, requestedLang, settings)
           return@post
         }
 
@@ -516,7 +516,7 @@ class TinyAsrEngine private constructor(context: Context) {
     contextText: String?,
     appPackage: String?
   ): LanguageChoice {
-    ScriptPrior.inferCandidate(contextText, candidates)?.let { return it }
+    ScriptPrior.inferCandidate(contextText, candidates, settings.hinglish)?.let { return it }
     AutoDetectPolicy.matchCandidate(appLanguageMemory.recall(appPackage), candidates)?.let { return it }
     return AutoDetectPolicy.fallbackCandidate(
       candidates,
@@ -529,7 +529,7 @@ class TinyAsrEngine private constructor(context: Context) {
     listener: DictationListener,
     spec: SherpaModelSpec,
     requestedLang: String,
-    customWords: String
+    settings: DictationSettings
   ) {
     listener.onStatusChanged("loading", "Loading ${spec.name}…")
     unloadTinyPacksOnlyLocked()
@@ -542,7 +542,7 @@ class TinyAsrEngine private constructor(context: Context) {
     sherpaLiveState = SherpaLiveState(
       spec = spec,
       languageHint = requestedLang,
-      customWords = customWords,
+      settings = settings,
       vad = vad
     )
     listening.set(true)
@@ -569,9 +569,10 @@ class TinyAsrEngine private constructor(context: Context) {
     startAudioCaptureLocked(listener, initialStatusDetail = activeSessionChoice?.code ?: choice.code)
   }
 
-  private fun applyContextToSessionLocked(ptr: Long, customWords: String, contextText: String?) {
+  private fun applyContextToSessionLocked(ptr: Long, customWords: String) {
     val title = customWords.trim().ifEmpty { null }
-    val desc = contextText?.trim()?.takeLast(CONTEXT_MAX_CHARS)?.ifEmpty { null }
+    // The Hindi model writes Devanagari, so Hindi in Latin letters would only mislead it.
+    val desc = activeContextText?.takeUnless { assembler.hinglish }?.trim()?.takeLast(CONTEXT_MAX_CHARS)?.ifEmpty { null }
     if (title != null || desc != null) {
       TinyAsrNative.nativeSessionSetContext(ptr, title, desc, null, TinyAsrNative.DEFAULT_CONTEXT_SCORE)
     }
@@ -676,6 +677,7 @@ class TinyAsrEngine private constructor(context: Context) {
           ?: throw IllegalStateException("Language '$languageCode' is not in $packFile")
         val piecesJson = TinyAsrNative.nativeTranscribePcm(pack.ptr, resolvedLang, pcm, settings.beamWidth)
         val text = TranscriptAssembler.formatFilePiecesJson(piecesJson).trim()
+          .let { if (Hinglish.isWanted(settings, resolvedLang)) Hinglish.romanize(it) else it }
         DictationSettings.update(appContext, mapOf("lastDetectedLanguage" to resolvedLang))
         appLanguageMemory.record(activeAppPackage, resolvedLang)
         scheduleIdleUnloadLocked(settings.idleUnloadSeconds)
@@ -709,6 +711,7 @@ class TinyAsrEngine private constructor(context: Context) {
           ?: throw IllegalStateException("Language '$lang' not supported by $packFile")
         val piecesJson = TinyAsrNative.nativeTranscribePcm(pack.ptr, resolvedLang, pcm, beam)
         val text = TranscriptAssembler.formatFilePiecesJson(piecesJson)
+          .let { if (Hinglish.isWanted(settings, resolvedLang)) Hinglish.romanize(it) else it }
         scheduleIdleUnloadLocked(settings.idleUnloadSeconds)
         resultRef.set(Result.success(text))
       } catch (t: Throwable) {
@@ -846,7 +849,7 @@ class TinyAsrEngine private constructor(context: Context) {
       if (now - state.lastPartialDecodeAtMs >= state.partialIntervalMs) {
         state.lastPartialDecodeAtMs = now
         val t0 = SystemClock.elapsedRealtime()
-        val out = sherpaBackend.decodeSegment(state.activeSpeechPcm.toFloatArray(), state.customWords)
+        val out = sherpaBackend.decodeSegment(state.activeSpeechPcm.toFloatArray(), state.settings.customWords)
         val elapsed = SystemClock.elapsedRealtime() - t0
         // Adaptive backoff on slower CPUs so partial decodes never fall behind live audio.
         state.partialIntervalMs = maxOf(SHERPA_PARTIAL_INTERVAL_MS, elapsed * 3L)
@@ -855,7 +858,7 @@ class TinyAsrEngine private constructor(context: Context) {
         }
         if (out.text.isNotEmpty()) {
           speechSeenInSession = true
-          activeListener?.onDelta(assembler.setExternalPartialText(out.text))
+          activeListener?.onDelta(assembler.setExternalPartialText(writtenText(state, out)))
         }
       }
     }
@@ -875,16 +878,23 @@ class TinyAsrEngine private constructor(context: Context) {
 
   private fun decodeSherpaSegmentLocked(state: SherpaLiveState, samples: FloatArray) {
     if (samples.size < 1_600) return
-    val out = sherpaBackend.decodeSegment(samples, state.customWords)
+    val out = sherpaBackend.decodeSegment(samples, state.settings.customWords)
     if (out.detectedLanguage != null) {
       activeListener?.onStatusChanged("listening", out.detectedLanguage)
     }
     if (out.text.isNotEmpty()) {
       speechSeenInSession = true
-      val delta = assembler.appendExternalText(out.text)
+      val delta = assembler.appendExternalText(writtenText(state, out))
       activeListener?.onDelta(delta)
     }
   }
+
+  private fun writtenText(state: SherpaLiveState, out: SherpaOnnxBackend.DecodeOutput): String =
+    if (Hinglish.isWanted(state.settings, out.detectedLanguage ?: state.languageHint)) {
+      Hinglish.romanize(out.text)
+    } else {
+      out.text
+    }
 
   private fun advanceSpeculativeLocked(state: SpeculativeConfirmState, chunk: AudioChunk) {
     if (!state.hasSpoken) {
@@ -1030,7 +1040,8 @@ class TinyAsrEngine private constructor(context: Context) {
     if (ptr == 0L) {
       throw IllegalStateException("Failed to create TinyASR session for '$resolvedLang'")
     }
-    applyContextToSessionLocked(ptr, settings.customWords, activeContextText)
+    assembler.hinglish = Hinglish.isWanted(settings, resolvedLang)
+    applyContextToSessionLocked(ptr, settings.customWords)
     sessionPtr = ptr
     activeSessionChoice = LanguageChoice(chosen.packFile, resolvedLang, ModelCatalogNative.labelFor(resolvedLang))
 
@@ -1151,7 +1162,8 @@ class TinyAsrEngine private constructor(context: Context) {
         ?: throw IllegalStateException("Language '${switch.choice.code}' is not in ${switch.choice.packFile}")
       val ptr = TinyAsrNative.nativeSessionNew(pack.ptr, language, settings.beamWidth, shouldUseLowCpu())
       if (ptr == 0L) throw IllegalStateException("Failed to create TinyASR session for '$language'")
-      applyContextToSessionLocked(ptr, settings.customWords, activeContextText)
+      assembler.hinglish = Hinglish.isWanted(settings, language)
+      applyContextToSessionLocked(ptr, settings.customWords)
       sessionPtr = ptr
       activeSessionChoice = LanguageChoice(switch.choice.packFile, language, ModelCatalogNative.labelFor(language))
       DictationSettings.update(appContext, mapOf("lastDetectedLanguage" to switch.choice.code))

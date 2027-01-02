@@ -7,6 +7,7 @@ import android.util.Log
 import expo.modules.tinyasr.engine.AutoDetectPolicy
 import expo.modules.tinyasr.engine.DictationSettings
 import expo.modules.tinyasr.engine.FloatRingBuffer
+import expo.modules.tinyasr.engine.Hinglish
 import expo.modules.tinyasr.engine.LanguageChoice
 import expo.modules.tinyasr.engine.ModelCatalogNative
 import expo.modules.tinyasr.engine.SherpaCatalogNative
@@ -357,7 +358,7 @@ class FileTranscriber private constructor(context: Context) {
           SherpaCatalogNative.supportsRequest(sherpaSpec, requestedLang, preferredCodes)
 
         if (useSherpa) {
-          runSherpaFileTranscription(uri, meta, sherpaSpec!!, requestedLang, settings.customWords, allSegments, ::publishUpdate)
+          runSherpaFileTranscription(uri, meta, sherpaSpec!!, requestedLang, settings, allSegments, ::publishUpdate)
         } else {
           runTinyAsrFileTranscription(
             uri,
@@ -521,6 +522,7 @@ class FileTranscriber private constructor(context: Context) {
     val recognizer = PieceRecognizer(
       beamWidth = settings.beamWidth,
       customWords = settings.customWords,
+      hinglish = settings.hinglish,
       isStopped = { stopped.get() || cancelled.get() },
       onAudioDone = { samplesDone.addAndGet(it.toLong()) }
     )
@@ -717,7 +719,7 @@ class FileTranscriber private constructor(context: Context) {
     meta: AudioFileMetadata,
     spec: SherpaModelSpec,
     requestedLang: String,
-    customWords: String,
+    settings: DictationSettings,
     allSegments: MutableList<FileTranscriptSegment>,
     publishUpdate: (
       state: String,
@@ -749,15 +751,20 @@ class FileTranscriber private constructor(context: Context) {
         val seg = vad.front()
         vad.pop()
         if (seg.samples.size < 1_600) continue
-        val out = engine.sherpaBackend.decodeSegment(seg.samples, customWords)
+        val out = engine.sherpaBackend.decodeSegment(seg.samples, settings.customWords)
         if (!out.detectedLanguage.isNullOrBlank()) {
           detectedLang = out.detectedLanguage
         }
         if (out.text.isNotEmpty()) {
           val startSec = seg.start.toDouble() / 16_000.0
           val endSec = startSec + (seg.samples.size.toDouble() / 16_000.0)
-          allSegments.add(FileTranscriptSegment(startSec, endSec, out.text, detectedLang))
-          wordCount += countWords(out.text)
+          val text = if (Hinglish.isWanted(settings, detectedLang.ifBlank { requestedLang })) {
+            Hinglish.romanize(out.text)
+          } else {
+            out.text
+          }
+          allSegments.add(FileTranscriptSegment(startSec, endSec, text, detectedLang))
+          wordCount += countWords(text)
         }
       }
     }

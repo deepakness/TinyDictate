@@ -67,6 +67,8 @@ export const DEFAULT_SETTINGS: DictationSettings = {
   preferredLanguages: [],
   lastDetectedLanguage: '',
   customWords: '',
+  hinglish: false,
+  floatingButtonAgreed: false,
 };
 
 /** Keeps the old object when nothing changed, so frequent refreshes do not re-render the app. */
@@ -104,7 +106,8 @@ interface AppStateValue {
   setLanguages: (keys: string[]) => Promise<void>;
   addLanguage: (language: Language) => Promise<void>;
   removeLanguage: (language: Language) => Promise<void>;
-  selectLanguage: (language: Language | 'auto') => Promise<void>;
+  /** [hinglish] also changes how Hindi is written. */
+  selectLanguage: (language: Language | 'auto', hinglish?: boolean) => Promise<void>;
   /** Starts using the model once it is downloaded. */
   downloadSherpaModel: (modelId: string, use: 'everywhere' | 'files') => Promise<void>;
   cancelSherpaDownload: (modelId: string) => void;
@@ -368,9 +371,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   );
 
   const selectLanguage = useCallback(
-    async (language: Language | 'auto') => {
+    async (language: Language | 'auto', hinglish?: boolean) => {
       if (language !== 'auto') {
-        await updateSettings({ activeLanguage: language.code, activePackFile: language.packFile });
+        await updateSettings({
+          activeLanguage: language.code,
+          activePackFile: language.packFile,
+          ...(hinglish === undefined ? null : { hinglish }),
+        });
         return;
       }
       await updateSettings({ activeLanguage: 'auto' });

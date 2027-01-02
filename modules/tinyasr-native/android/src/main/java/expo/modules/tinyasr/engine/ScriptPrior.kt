@@ -108,8 +108,13 @@ object ScriptPrior {
   /**
    * Returns a candidate matching the dominant Unicode script in the tail of [textBeforeCursor],
    * or null when the text is empty, ambiguous across multiple scripts, or matches no candidate.
+   * With [hinglish], Latin text says nothing when Hindi is a candidate, because Hindi is written that way too.
    */
-  fun inferCandidate(textBeforeCursor: String?, candidates: List<LanguageChoice>): LanguageChoice? {
+  fun inferCandidate(
+    textBeforeCursor: String?,
+    candidates: List<LanguageChoice>,
+    hinglish: Boolean = false
+  ): LanguageChoice? {
     if (textBeforeCursor.isNullOrBlank() || candidates.isEmpty()) return null
     val tail = textBeforeCursor.trimEnd().takeLast(64)
     val counts = LinkedHashMap<Script, Int>()
@@ -130,6 +135,7 @@ object ScriptPrior {
       best.key
     }
 
+    if (hinglish && dominant == Script.LATIN && candidates.any { Hinglish.appliesTo(it.code) }) return null
     val matching = candidates.filter { matchesScript(it, dominant) }
     return matching.firstOrNull()
   }

@@ -38,6 +38,7 @@ npm run build:apk -- -PreactNativeArchitectures=x86_64
 | `src/state/` | App state, download queue, in-app dictation |
 | `src/data/` | Language and model catalog |
 | `modules/tinyasr-native/…/ime/` | The voice keyboard. `VoiceKeyboardView` draws, `TinyDictateImeService` decides, `DictationEditor` writes text |
+| `modules/tinyasr-native/…/bubble/` | The floating button. `FloatingButtonService` decides, `FloatingButton` shows it over other apps |
 | `modules/tinyasr-native/…/engine/` | Audio capture, model loading, language detection, transcript assembly |
 | `modules/tinyasr-native/…/recognition/` | Android speech service for other keyboards and apps |
 | `modules/tinyasr-native/…/cpp/` | JNI bridge to TinyASR |
@@ -50,6 +51,8 @@ A few things that are easy to miss:
 - The language list exists in TypeScript and in `ModelCatalogNative.kt`, because the keyboard runs
   without JavaScript. A test checks that they match.
 - The keyboard and the app share one palette: `src/theme/palette.ts` and `KeyboardTheme.kt`.
+- Hinglish is written by `Hinglish.kt` after Hindi is recognized. If a word comes out oddly, add it to
+  `HinglishWords.kt`.
 - The keyboard must never delete text it did not write. `DictationEditor` checks before every
   destructive edit; keep it that way.
 
@@ -91,7 +94,9 @@ workflow** and pick a branch. The APK is attached to that run and is not publish
 
 `npm run build:play` builds a signed bundle for Google Play, `dist/TinyDictate-v<version>.aab`. It needs
 the signing variables described below. It leaves out **Check for updates**, because Play apps may not
-link to downloads elsewhere. Play never accepts the same `versionCode` twice.
+link to downloads elsewhere. It also leaves out the floating button: Play only accepts an accessibility
+service after a declaration and a video in Play Console. Once those are approved, remove the check in
+`plugins/withTinyDictate.js`. Play never accepts the same `versionCode` twice.
 
 ### Signing key
 

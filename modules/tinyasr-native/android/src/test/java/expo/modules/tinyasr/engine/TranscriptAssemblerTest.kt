@@ -278,4 +278,26 @@ class TranscriptAssemblerTest {
     assembler.applyEventsJson("""[{"type":"partial","open":${wordsJson(seen)},"tail":[]}]""")
     assertEquals(seen, assembler.getFullText())
   }
+
+  @Test
+  fun hinglishOnlyChangesTheWordsOfItsOwnSession() {
+    val assembler = TranscriptAssembler()
+    assembler.hinglish = true
+    val live = assembler.applyEventsJson(
+      """[{"type":"partial","open":[{"text":"कल","start":0.1,"end":0.4}],"tail":[{"text":"की","start":0.4,"end":0.6}]}]"""
+    )
+    assertEquals("kal ki", live.currentPartialText)
+    val done = assembler.applyEventsJson(
+      """[{"type":"commit","words":[{"text":"कल","start":0.1,"end":0.4},{"text":"की","start":0.4,"end":0.6},{"text":"meeting।","start":0.6,"end":1.0}]}]"""
+    )
+    assertEquals("kal ki meeting.", done.newlyCommittedText)
+
+    assembler.continueFrom(2.0)
+    assembler.hinglish = false
+    assembler.applyEventsJson("""[{"type":"commit","words":[{"text":"मराठी","start":0.1,"end":0.4}]}]""")
+    assertEquals("kal ki meeting. मराठी", assembler.getFullText())
+
+    assembler.reset()
+    assertFalse(assembler.hinglish)
+  }
 }

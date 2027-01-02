@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.0
+
+- Floating button (Android 13 and newer, GitHub version): a small button appears when you select a text
+  field in any app. Tap it and speak, and keep your own keyboard. Turn it on in Settings
+- Hinglish: write Hindi in English letters, such as “kal ki meeting ka link bhej do”. Turn it on under
+  Languages, or pick Hinglish on the keyboard. It needs no extra download and works with Auto-detect
+
 ## 1.5.0
 
 - Better English. A new speech model made only for English makes fewer mistakes. If you already use

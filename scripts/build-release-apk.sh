@@ -18,7 +18,7 @@ if [ "${1:-}" = "--play" ]; then
   shift
   TASK=bundleRelease
   BUILT=android/app/build/outputs/bundle/release/app-release.aab
-  export EXPO_PUBLIC_STORE=play # read in src/app/about.tsx
+  export EXPO_PUBLIC_STORE=play # read in src/app/about.tsx and plugins/withTinyDictate.js
   if [ -z "${TINYDICTATE_STORE_FILE:-}" ]; then
     echo "ERROR: a Play bundle must be signed. Set the TINYDICTATE_* signing variables." >&2
     exit 1

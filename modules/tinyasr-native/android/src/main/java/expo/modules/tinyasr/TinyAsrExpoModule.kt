@@ -7,12 +7,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import androidx.core.content.ContextCompat
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.tinyasr.bubble.FloatingButtonService
 import expo.modules.tinyasr.engine.DictationListener
 import expo.modules.tinyasr.engine.DictationSettings
 import expo.modules.tinyasr.engine.ModelManager
@@ -171,6 +173,11 @@ class TinyAsrExpoModule : Module() {
         "imeEnabled" to imeEnabled,
         "imeSelected" to imeSelected,
         "recognitionServiceSelected" to recognitionServiceSelected,
+        "floatingButton" to when {
+          !FloatingButtonService.isAvailable(ctx) -> "unavailable"
+          FloatingButtonService.isOn(ctx) -> "on"
+          else -> "off"
+        },
         "hasVad" to engine.modelManager.hasVad(),
         "hasPara" to engine.modelManager.hasPara(),
         "hasLid" to engine.modelManager.hasLid(),
@@ -207,6 +214,23 @@ class TinyAsrExpoModule : Module() {
       }
       context.startActivity(intent)
       true
+    }
+
+    Function("openFloatingButtonSettings") {
+      val service = FloatingButtonService.component(context).flattenToString()
+      context.startActivity(
+        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          // Scrolls to TinyDictate in the list, on phones that support it.
+          putExtra(":settings:fragment_args_key", service)
+          putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", service) })
+        }
+      )
+      true
+    }
+
+    Function("turnOffFloatingButton") {
+      FloatingButtonService.turnOff()
     }
 
     Function("showInputMethodPicker") {
@@ -368,7 +392,9 @@ class TinyAsrExpoModule : Module() {
     }
 
     AsyncFunction("updateSettings") { patch: Map<String, Any?> ->
-      DictationSettings.update(context, patch).toMap()
+      DictationSettings.update(context, patch).toMap().also {
+        if ("floatingButtonAgreed" in patch) FloatingButtonService.onAgreementChanged()
+      }
     }
 
     AsyncFunction("warmUpModel") { packFile: String?, promise: Promise ->

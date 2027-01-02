@@ -37,8 +37,11 @@ recognition engine.
   models you choose.
 - **Works in every app.** Text appears as you speak, with punctuation. The keyboard is one row tall, so
   you still see the app.
+- **Floating button.** Keep your own keyboard: a small button appears when you select a text field. Tap
+  it and speak. In the GitHub version, on Android 13 and newer.
 - **Knows which language you're speaking.** Pick the ones you use and it follows you from one to
   another while you talk.
+- **Writes Hinglish.** Hindi can be written in English letters: “kal ki meeting ka link bhej do”.
 - **Transcribes audio files.** Share a voice note or pick a recording, and get text or subtitles. It
   keeps going when you leave the app, and transcripts stay on your phone until you delete them.
 - **Fast or more accurate.** Every language comes with a small, fast model. Larger ones, such as Whisper,
@@ -66,6 +69,37 @@ several years.
 
 When you are done, the key at the bottom left takes you back to your usual keyboard. To return
 automatically after each dictation, turn on **Switch back when done** in Settings.
+
+### With the floating button
+
+Open Settings → **Floating button** and follow the steps. From then on, a small button appears when you
+select a text field. Tap it to start and tap again to stop. Drag it to move it. Hold it to cancel while
+it listens, or to hide it until you select a text field again.
+
+<details>
+<summary><b>The switch for the floating button is greyed out</b></summary>
+<br />
+
+Android blocks accessibility services of apps that were not installed from a store. Try the switch
+once, then open the phone's settings → Apps → **TinyDictate**, tap the three dots at the top and choose
+**Allow restricted settings**. If Android's Advanced Protection is on, newer versions of Android do not
+allow the button at all. Use the voice keyboard instead.
+
+</details>
+
+<details>
+<summary><b>What can the floating button see?</b></summary>
+<br />
+
+It uses Android's accessibility service, because that is the only way to write into another app without
+being the keyboard. The service asks for as little as possible: it cannot read your screen and receives
+no events. It is told when a text field is selected, reads the text just before the cursor while you
+dictate, and writes your words. It stays away from password fields. See
+[`FloatingButtonService.kt`](modules/tinyasr-native/android/src/main/java/expo/modules/tinyasr/bubble/FloatingButtonService.kt)
+and its
+[configuration](modules/tinyasr-native/android/src/main/res/xml/td_floating_button_service.xml).
+
+</details>
 
 <details>
 <summary><b>Why can't I use the mic button in Gboard or Samsung Keyboard?</b></summary>

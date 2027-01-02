@@ -1,6 +1,6 @@
 # Privacy policy
 
-*TinyDictate for Android. Last updated January 2, 2027.*
+*TinyDictate for Android. Last updated January 3, 2027.*
 
 TinyDictate turns your speech into text on your phone. It does not collect, sell or share personal
 data. There is no account, no advertising and no analytics.
@@ -20,6 +20,12 @@ data. There is no account, no advertising and no analytics.
 - **Text around the cursor.** To get spaces and undo right, and to recognize names and the language
   you are writing in, the voice keyboard reads the text just before the cursor in the field you are
   dictating into. It is not saved or sent anywhere.
+- **The floating button (optional).** In the GitHub version on Android 13 and newer, you can turn on a
+  button that dictates into any app. It uses Android's accessibility service, and only after you agree
+  to it in the app. With it, TinyDictate knows when a text field is selected and in which app, reads
+  the text just before the cursor when you dictate, and writes your words into the field. It cannot
+  read the rest of the screen and does not appear in password fields. Nothing from it is saved or sent
+  anywhere. You can turn it off at any time in Settings → **Floating button**.
 - **Your settings.** Your languages and preferences are stored in the app's private storage.
 
 ## When TinyDictate uses the internet
@@ -43,6 +49,7 @@ Links in Settings, such as this policy or the source code, open in your browser.
 - **Vibration:** for feedback when you tap a key.
 - **Notifications (optional):** to show progress and a Cancel button while an audio file is
   transcribing, and to tell you when it is done.
+- **Accessibility service (optional):** only for the floating button, as described above.
 
 ## Deleting your data
 

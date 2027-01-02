@@ -64,6 +64,17 @@ export default function LanguagesScreen() {
           />
         </Section>
 
+        {languages.some((l) => l.code === 'hi') ? (
+          <Section title="Hinglish">
+            <SwitchRow
+              title="Write Hindi in English letters"
+              detail="“kal ki meeting” instead of “कल की meeting”"
+              value={settings.hinglish}
+              onChange={(hinglish) => updateSettings({ hinglish })}
+            />
+          </Section>
+        ) : null}
+
         {languages.length > 1 ? (
           <Section title="When you speak more than one">
             <SwitchRow
