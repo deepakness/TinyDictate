@@ -74,6 +74,7 @@ class LiveLanguageTrackerTest {
 
   @Test
   fun englishThatTheHindiModelDoesNotWriteIsRedoneFromItsStart() {
+    heard = AutoDetectPolicy.LidPrediction("hi", 0.9f)
     speak(20, hi)
     pause(10, hi)
     heard = AutoDetectPolicy.LidPrediction("en", 0.7f)
@@ -144,6 +145,87 @@ class LiveLanguageTrackerTest {
   }
 
   @Test
+  fun aHindiSentenceWrittenAsEnglishIsRedoneWhenItEnds() {
+    speak(20, en)
+    pause(10, en)
+    heard = AutoDetectPolicy.LidPrediction("hi", 0.5777f) // measured on a phone
+    ofCurrent = 0.0048f
+    assertNull(speak(40, en))
+    val switch = pause(5, en)
+    assertEquals(hi, switch?.choice)
+    assertEquals(true, (switch!!.startSample / 1600).toInt() in 27..31) // all four seconds of it
+  }
+
+  @Test
+  fun englishWithIndianNamesStaysEnglishWhenItEnds() {
+    // (Hindi, English) for whole sentences full of names, measured on a phone
+    for ((hindi, english) in listOf(0.6097f to 0.0312f, 0.5013f to 0.2633f, 0.49f to 0.001f)) {
+      heard = AutoDetectPolicy.LidPrediction("hi", hindi)
+      ofCurrent = english
+      assertNull(speak(25, en))
+      assertNull(pause(10, en))
+    }
+  }
+
+  @Test
+  fun anEnglishSentenceAfterHindiIsRedoneWhenItEnds() {
+    heard = AutoDetectPolicy.LidPrediction("hi", 0.9f)
+    speak(20, hi)
+    pause(10, hi)
+    heard = AutoDetectPolicy.LidPrediction("en", 0.8781f) // measured on a phone
+    ofCurrent = 0.0129f
+    assertNull(speak(40, hi)) // it is being written, in Hindi letters
+    val switch = pause(5, hi)
+    assertEquals(en, switch?.choice)
+    assertEquals(true, (switch!!.startSample / 1600).toInt() in 27..31)
+  }
+
+  @Test
+  fun hindiWithEnglishWordsStaysHindiWhenItEnds() {
+    for ((english, hindi) in listOf(0.18f to 0.11f, 0.45f to 0.1f, 0.35f to 0.01f)) {
+      heard = AutoDetectPolicy.LidPrediction("en", english)
+      ofCurrent = hindi
+      assertNull(speak(25, hi))
+      assertNull(pause(10, hi))
+    }
+  }
+
+  @Test
+  fun aSureHindiSentenceIsRedoneFromItsStartToo() {
+    var probs = mapOf("en" to 0.9f, "hi" to 0.01f)
+    val live = LiveLanguageTracker.withAnalyzer(listOf(en, hi, es)) { pcm, _, _ ->
+      AutoDetectPolicy.LidAnalysis(pcm.count { it != 0f }, probs)
+    }
+    var w = 0
+    fun say(chunks: Int, level: Float): LiveLanguageTracker.Switch? {
+      repeat(chunks) { live.push(FloatArray(1600) { level }, en, ++w)?.let { return it } }
+      return null
+    }
+    say(20, 0.1f)
+    say(10, 0f)
+    probs = mapOf("hi" to 0.35f, "en" to 0.03f)
+    assertNull(say(40, 0.1f))
+    probs = mapOf("hi" to 0.9196f, "en" to 0.0019f) // measured on a phone, where only 1.6 s was redone
+    val switch = say(5, 0f)
+    assertEquals(hi, switch?.choice)
+    assertEquals(true, (switch!!.startSample / 1600).toInt() in 27..31)
+  }
+
+  @Test
+  fun englishBeforeHindiInTheSameSentenceIsNotRedone() {
+    speak(20, en)
+    pause(10, en)
+    heard = AutoDetectPolicy.LidPrediction("en", 0.9f)
+    speak(30, en)
+    heard = AutoDetectPolicy.LidPrediction("hi", 0.6f)
+    ofCurrent = 0.003f
+    assertNull(speak(20, en))
+    val switch = pause(5, en)
+    assertEquals(hi, switch?.choice)
+    assertEquals(true, (switch!!.startSample / 1600).toInt() >= 40)
+  }
+
+  @Test
   fun theEndOfASentenceThatIsStillBeingWrittenStaysInItsLanguage() {
     speak(20, en)
     speakUnwritten(6, en) // the model is a little behind
@@ -169,6 +251,7 @@ class LiveLanguageTrackerTest {
 
   @Test
   fun afterBorrowedEnglishOneLikelyHindiSentenceIsEnoughToReturn() {
+    heard = AutoDetectPolicy.LidPrediction("hi", 0.9f)
     speak(20, hi)
     pause(10, hi)
     heard = AutoDetectPolicy.LidPrediction("en", 0.7f)
